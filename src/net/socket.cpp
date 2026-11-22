@@ -13,7 +13,9 @@
 #else
 #include <arpa/inet.h>
 #include <fcntl.h>
+#if !defined(__SWITCH__)
 #include <ifaddrs.h>
+#endif
 #include <netdb.h>
 #include <netinet/in.h>
 #include <sys/select.h>
@@ -305,7 +307,20 @@ bool UdpSocket::wait_readable(int timeout_ms) const {
 
 std::vector<std::string> local_addresses() {
     std::vector<std::string> out;
-#if !defined(_WIN32)
+#if defined(__EMSCRIPTEN__)
+    return out; // (a browser has no addresses of its own to offer)
+#elif defined(__SWITCH__)
+    // libnx has no getifaddrs: gethostid() gives the console's IPv4 address (nifm), INADDR_LOOPBACK without a network.
+    in_addr a{};
+    a.s_addr = in_addr_t(gethostid());
+    char buf[INET_ADDRSTRLEN] = {};
+    if (a.s_addr != 0 && a.s_addr != INADDR_LOOPBACK && a.s_addr != htonl(INADDR_LOOPBACK) &&
+        inet_ntop(AF_INET, &a, buf, sizeof buf)) {
+        std::string s = buf;
+        if (s.rfind("127.", 0) != 0 && s.rfind("169.254.", 0) != 0) out.push_back(s);
+    }
+    return out;
+#elif !defined(_WIN32)
     ifaddrs* list = nullptr;
     if (getifaddrs(&list) != 0) return out;
     for (ifaddrs* i = list; i; i = i->ifa_next) {

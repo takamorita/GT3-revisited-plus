@@ -45,7 +45,7 @@ bool dynamic_resolution_default() {
 }
 
 bool is_mobile() {
-#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS) || defined(__SWITCH__)
     return true;
 #else
     return false;

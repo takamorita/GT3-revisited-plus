@@ -45,6 +45,17 @@ s64 get_time(ByteSpan b, size_t o) {
     if (tm.tm_year < 70 || tm.tm_mon < 0 || tm.tm_mday < 1) return 0;
 #ifdef _WIN32
     s64 t = s64(_mkgmtime(&tm));
+#elif defined(__SWITCH__)
+    // newlib has no timegm: days from the civil date (H. Hinnant's days_from_civil).
+    int y = tm.tm_year + 1900;
+    const int m = tm.tm_mon + 1;
+    if (m <= 2) y -= 1;
+    const int era = (y >= 0 ? y : y - 399) / 400;
+    const unsigned yoe = unsigned(y - era * 400);
+    const unsigned doy = unsigned((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + tm.tm_mday - 1);
+    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    const s64 days = s64(era) * 146097 + s64(doe) - 719468;
+    s64 t = days * 86400 + tm.tm_hour * 3600 + tm.tm_min * 60 + tm.tm_sec;
 #else
     s64 t = s64(timegm(&tm));
 #endif

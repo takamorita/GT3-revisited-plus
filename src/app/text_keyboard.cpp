@@ -215,6 +215,9 @@ bool use_game_keyboard(App& app, bool via_pad) {
 #if GT3R_XR
     if (app.xr()) return true;
 #endif
+#if defined(__SWITCH__)
+    if (!SDL_HasKeyboard() && !SDL_HasScreenKeyboardSupport()) return true;
+#endif
     return via_pad || app.touch_ui();
 }
 

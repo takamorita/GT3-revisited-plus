@@ -271,14 +271,25 @@ bool open(const std::string& dir) {
         std::lock_guard<std::mutex> lock(g_mutex);
         if (file_open()) return true;
         const std::string path = dir + file_name(false);
-        SDL_RenamePath(path.c_str(), (dir + file_name(true)).c_str()); // none the first time
+        const std::string prev = dir + file_name(true);
+        // (none the first time) A rename onto a file there fails on the Switch (Windows and POSIX replace it): the
+        // first previous log stayed for good.
+        if (!SDL_RenamePath(path.c_str(), prev.c_str()) && SDL_GetPathInfo(path.c_str(), nullptr)) {
+            SDL_RemovePath(prev.c_str());
+            SDL_RenamePath(path.c_str(), prev.c_str());
+        }
         if (!raw_open(path)) return false;
         g_path = path;
         g_redactor = make_redactor();
         g_last_flush = SDL_GetTicks();
         SDL_GetLogOutputFunction(&g_default, &g_default_data);
         SDL_SetLogOutputFunction(output, nullptr);
-        const std::string head = app_identity().name + " " + app_identity().version + " on " + SDL_GetPlatform() +
+#ifdef __SWITCH__
+        const char* platform_name = "Nintendo Switch"; // (SDL's own name there: "Unknown (see SDL_platform.h)")
+#else
+        const char* platform_name = SDL_GetPlatform();
+#endif
+        const std::string head = app_identity().name + " " + app_identity().version + " on " + platform_name +
                                  ", started " + timestamp() + "\n";
         append_locked(head, true);
     }

@@ -191,6 +191,29 @@ std::optional<RaceMusic::Played> RaceMusic::take_next() {
     return Played{custom, list.songs()[*k].id};
 }
 
+std::optional<RaceMusic::Played> RaceMusic::peek_next() const {
+    if (!run_song_ && first_ && can_play(*first_)) return first_;
+    if (at_ + 1 < history_.size()) return history_[at_ + 1];
+    const MusicSource src = source();
+    if (src == MusicSource::Both) return std::nullopt; // (a random pick between the two lists)
+    const RacePlaylist* list = src == MusicSource::Custom ? (library_ ? &library_->playlist() : nullptr) : &playlist_;
+    if (!list) return std::nullopt;
+    const std::optional<size_t> k = list->peek();
+    if (!k) return std::nullopt;
+    return Played{src == MusicSource::Custom, list->songs()[*k].id};
+}
+
+void RaceMusic::prefetch_next(AudioEngine& audio, Vfs& vfs) {
+#if defined(__SWITCH__)
+    const std::optional<Played> p = peek_next();
+    if (!p || p->custom) return;
+    const std::string path = audio.bgm().stream_path(vfs, bgm::kRace, RacePlaylist::track_index(p->id, song_ids_));
+    if (!path.empty()) vfs.prefetch({path});
+#else
+    (void)audio, (void)vfs;
+#endif
+}
+
 bool RaceMusic::play(AudioEngine& audio, Vfs& vfs, const Played& song, float volume, bool resume) {
     bool ok;
     trim_id_ = 0;
@@ -205,6 +228,7 @@ bool RaceMusic::play(AudioEngine& audio, Vfs& vfs, const Played& song, float vol
     }
     song_changed_ |= ok;
     run_song_ |= ok;
+    if (ok) prefetch_next(audio, vfs); // (the song after this one)
     // The player's songs are measured as they come: the next one of the list ahead of time,
     // this one (if it isn't yet) before it.
     if (ok && library_ && source() != MusicSource::Original) {

@@ -1,5 +1,7 @@
-// The platform hooks (platform/hooks.h) on the platforms without their own (platform/web/): nothing.
+// The platform hooks (platform/hooks.h) on the platforms without their own (platform/web/, platform/switch/): nothing.
 // background_thread also in a browser (the tests link it, without the web hooks' App).
+
+#if !defined(__SWITCH__)
 
 #include "platform/hooks.h"
 
@@ -18,3 +20,5 @@ void on_race_start() {}
 #endif
 
 } // namespace gt3r::platform
+
+#endif

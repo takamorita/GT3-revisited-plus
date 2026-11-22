@@ -1,0 +1,22 @@
+deko3d: program FuncAlphaDst from the alpha's destination factor
+
+dkCmdBufBindBlendStates wrote the colour's destination factor into
+FuncAlphaDst, so a blend state whose alpha destination factor differs from
+the colour one blended alpha with the colour's factor (for example colour
+ONE/ZERO with alpha ZERO/ONE_MINUS_SRC_ALPHA left the destination alpha at
+0). Since c3957c9 (2020-01); in v0.5.0 and master 373bfd4. Reported upstream
+as devkitPro/deko3d#27 (open, no answer). Applies to v0.5.0 and master.
+
+diff --git a/source/maxwell/gpu_3d_state.cpp b/source/maxwell/gpu_3d_state.cpp
+index 0a689d1..e6c864d 100644
+--- a/source/maxwell/gpu_3d_state.cpp
++++ b/source/maxwell/gpu_3d_state.cpp
+@@ -127,7 +127,7 @@ void dkCmdBufBindBlendStates(DkCmdBuf obj, uint32_t firstId, DkBlendState const
+ 			getBlendFactorSetting(state.dstColorBlendFactor), // FuncRgbDst
+ 			state.alphaBlendOp,                               // EquationAlpha
+ 			getBlendFactorSetting(state.srcAlphaBlendFactor), // FuncAlphaSrc
+-			getBlendFactorSetting(state.dstColorBlendFactor)  // FuncAlphaDst
++			getBlendFactorSetting(state.dstAlphaBlendFactor)  // FuncAlphaDst
+ 		);
+ 	}
+ }

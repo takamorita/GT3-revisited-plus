@@ -183,6 +183,11 @@ bool host_rename(const std::string& from, const std::string& to) {
 #endif
     // SDL_RenamePath takes UTF-8 on every platform (std::filesystem would use the ANSI code
     // page on Windows) and replaces an existing file.
+#if defined(__SWITCH__)
+    // libnx does not rename over an existing file: the old one goes first.
+    if (SDL_RenamePath(from.c_str(), to.c_str())) return true;
+    if (!host_path_exists(to) || !SDL_RemovePath(to.c_str())) return false;
+#endif
     return SDL_RenamePath(from.c_str(), to.c_str());
 }
 

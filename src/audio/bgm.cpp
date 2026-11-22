@@ -95,6 +95,14 @@ bool Player::play(AudioEngine& audio, Vfs& vfs, int id, int index, bool loop, fl
     return true;
 }
 
+std::string Player::stream_path(Vfs& vfs, int id, int index) {
+    if (!is_stream(id) || index < 0 || !load(vfs)) return {};
+    const auto& g = mads_.groups[size_t(id - 0x12)];
+    const int i = index & 0xFFF;
+    if (i >= int(g.size())) return {};
+    return std::string((index & kIntro) ? "bgm/i_" : "bgm/") + g[size_t(i)].file;
+}
+
 bool Player::play_file(AudioEngine& audio, const std::string& path, int id, bool loop, float volume, bool resume,
                        float trim) {
     if (!audio.play_music_file(path, loop, volume, resume, trim)) {
