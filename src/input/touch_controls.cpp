@@ -372,11 +372,18 @@ void TouchControls::build_layout() {
         // button's touch area is a full gap clear of its neighbor's, so a tap at the camera's or a song
         // button's near edge never pauses the race.
         const float sr = 15 * s, step = 2 * sr * kHitScale + kGap;
-        add(button(cx_mid, mT + sr, sr, PadButton::Start, "||"), "drive.pause");
-        add(button(cx_mid + step, mT + sr, sr, PadButton::R1, "CAM"), "drive.camera");
+#ifdef __SWITCH__
+        // The Switch: the row in the top-left corner, in the same order and spacing (top centre, it lay over the
+        // rear-view mirror).
+        const float top_x = mL + sr + 2 * step;
+#else
+        const float top_x = cx_mid;
+#endif
+        add(button(top_x, mT + sr, sr, PadButton::Start, "||"), "drive.pause");
+        add(button(top_x + step, mT + sr, sr, PadButton::R1, "CAM"), "drive.camera");
         // Ours: the song buttons, left of the pause button as the camera is right of it.
         for (TouchAction act : {TouchAction::PreviousSong, TouchAction::NextSong}) {
-            Widget w = button(cx_mid - (act == TouchAction::PreviousSong ? 2 : 1) * step, mT + sr, sr,
+            Widget w = button(top_x - (act == TouchAction::PreviousSong ? 2 : 1) * step, mT + sr, sr,
                               PadButton::Start, "");
             w.kind = Widget::Kind::Action;
             w.action = act;
@@ -480,8 +487,15 @@ void TouchControls::build_layout() {
         if (menu_top_row_) {
             add(rect_button(mL, mT, bw, bh, PadButton::L1, "L1"), "menu.l1");
             add(rect_button(mR - bw, mT, bw, bh, PadButton::R1, "R1"), "menu.r1");
-            add(rect_button(cx_mid - bw - 4, mT, bw, bh, PadButton::Select, "SEL"), "menu.select");
-            add(rect_button(cx_mid + 4, mT, bw, bh, PadButton::Start, "START"), "menu.start");
+#ifdef __SWITCH__
+            // The Switch: SELECT and START beside L1 in the top-left corner (top centre, they lay over the menus' titles,
+            // as the race's row over the mirror).
+            const float sel_x = mL + bw + kGap, start_x = sel_x + bw + 8;
+#else
+            const float sel_x = cx_mid - bw - 4, start_x = cx_mid + 4;
+#endif
+            add(rect_button(sel_x, mT, bw, bh, PadButton::Select, "SEL"), "menu.select");
+            add(rect_button(start_x, mT, bw, bh, PadButton::Start, "START"), "menu.start");
         }
     }
     apply_placements(A);

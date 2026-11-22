@@ -89,6 +89,10 @@ bool GpuContext::open_sdl_gpu(SDL_Window* window, const GpuOptions& options) {
         SDL_PropertiesID props = SDL_CreateProperties();
         SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_SPIRV_BOOLEAN, true);
         SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_MSL_BOOLEAN, true);
+#if GT3R_DEKO
+        // The Switch's deko3d driver (SDL's private GPU driver): DKSH shaders.
+        SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_SHADERS_PRIVATE_BOOLEAN, true);
+#endif
         SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, options.debug);
         SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_CLIP_DISTANCE_BOOLEAN, false);
         SDL_SetBooleanProperty(props, SDL_PROP_GPU_DEVICE_CREATE_FEATURE_DEPTH_CLAMPING_BOOLEAN, false);
@@ -270,6 +274,15 @@ SDL_GPUShader* GpuContext::create_shader(const ShaderCode& code, bool vertex, Ui
         info.format = SDL_GPU_SHADERFORMAT_PRIVATE;
         info.code = reinterpret_cast<const Uint8*>(code.gles);
         info.code_size = std::strlen(code.gles);
+        info.entrypoint = "main";
+    } else
+#endif
+#if GT3R_DEKO
+    if ((formats & SDL_GPU_SHADERFORMAT_PRIVATE) && code.dksh) {
+        // deko3d (Switch): a DKSH module compiled by uam at build time.
+        info.format = SDL_GPU_SHADERFORMAT_PRIVATE;
+        info.code = code.dksh;
+        info.code_size = code.dksh_size;
         info.entrypoint = "main";
     } else
 #endif

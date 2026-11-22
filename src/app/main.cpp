@@ -11,7 +11,25 @@
 
 #include "platform/hooks.h"
 
+#include <cstdio>
+#include <exception>
+
 using gt3r::App;
+
+// f(), on the Switch with what threw in the log (no crash report on a console) instead of an abort.
+template <class F> static SDL_AppResult logged(const char* what, F&& f) {
+#if defined(__SWITCH__)
+    try {
+        return f();
+    } catch (const std::exception& e) {
+        std::printf("App::%s threw: %s\n", what, e.what());
+        return SDL_APP_FAILURE;
+    }
+#else
+    (void)what;
+    return f();
+#endif
+}
 
 #ifdef SDL_PLATFORM_WINDOWS
 // Laptops with two GPUs (NVIDIA Optimus, AMD switchable graphics) run the game on the fast one.
@@ -24,7 +42,7 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 #endif
 
 SDL_AppResult SDL_AppInit(void** state, int argc, char** argv) {
-    gt3r::platform::on_start(); // (before SDL: a platform's log)
+    gt3r::platform::on_start(); // (before SDL: the Switch's log)
     if (gt3r::wants_launch_help(argc, argv)) { // before SDL starts: no window
         gt3r::print_launch_help();
         return SDL_APP_SUCCESS;
@@ -34,12 +52,16 @@ SDL_AppResult SDL_AppInit(void** state, int argc, char** argv) {
     auto* app = new App();
     *state = app;
     gt3r::platform::on_app_created(*app);
-    return app->init(argc, argv) ? SDL_APP_CONTINUE : SDL_APP_FAILURE;
+    return logged("init", [&] { return app->init(argc, argv) ? SDL_APP_CONTINUE : SDL_APP_FAILURE; });
 }
 
-SDL_AppResult SDL_AppIterate(void* state) { return static_cast<App*>(state)->iterate(); }
+SDL_AppResult SDL_AppIterate(void* state) {
+    return logged("iterate", [&] { return static_cast<App*>(state)->iterate(); });
+}
 
-SDL_AppResult SDL_AppEvent(void* state, SDL_Event* event) { return static_cast<App*>(state)->event(*event); }
+SDL_AppResult SDL_AppEvent(void* state, SDL_Event* event) {
+    return logged("event", [&] { return static_cast<App*>(state)->event(*event); });
+}
 
 void SDL_AppQuit(void* state, SDL_AppResult) {
     if (auto* app = static_cast<App*>(state)) {
@@ -47,5 +69,5 @@ void SDL_AppQuit(void* state, SDL_AppResult) {
         delete app;
     }
     gt3r::log_file::close();
-    gt3r::platform::on_quit();
+    gt3r::platform::on_quit(); // (last: on the Switch it closes stdout and the sockets)
 }

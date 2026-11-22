@@ -1,0 +1,100 @@
+--- a/src/video/switch/SDL_switchvideo.c
++++ b/src/video/switch/SDL_switchvideo.c
+@@ -24,6 +24,7 @@
+ 
+ #include "../SDL_sysvideo.h"
+ #include "../../events/SDL_events_c.h"
++#include "../../events/SDL_touch_c.h"
+ #include "SDL_switchvideo.h"
+ 
+ #include <switch.h>
+@@ -202,6 +203,64 @@
+ // Display / window management
+ // ---------------------------------------------------------------------------
+ 
++// The touch screen (handheld mode): its fingers as SDL touch events, in 0..1 of the 1280 x 720 screen. SDL also makes
++// mouse events of the first finger. (GT3 Revisited, switch/sdl-deko3d/sdl-patches)
++#define SWITCH_TOUCH_ID ((SDL_TouchID)1)
++
++typedef struct SwitchFinger
++{
++    u32 id;
++    float x, y;
++} SwitchFinger;
++
++static SwitchFinger switch_fingers[16];
++static int switch_finger_count = 0;
++
++static void SWITCH_PumpTouch(void)
++{
++    HidTouchScreenState state;
++    SDL_zero(state);
++    if (hidGetTouchScreenStates(&state, 1) == 0) {
++        return;
++    }
++    SDL_Window *window = SDL_GetKeyboardFocus();
++    SwitchFinger now[16];
++    int count = SDL_min((int)state.count, 16);
++    for (int i = 0; i < count; i += 1) {
++        now[i].id = state.touches[i].finger_id;
++        now[i].x = SDL_clamp((float)state.touches[i].x / (float)SWITCH_SCREEN_W, 0.0f, 1.0f);
++        now[i].y = SDL_clamp((float)state.touches[i].y / (float)SWITCH_SCREEN_H, 0.0f, 1.0f);
++    }
++    const Uint64 ts = SDL_GetTicksNS();
++    // Lifted: in the last state, not in this one.
++    for (int j = 0; j < switch_finger_count; j += 1) {
++        bool still = false;
++        for (int i = 0; i < count; i += 1) {
++            still = still || now[i].id == switch_fingers[j].id;
++        }
++        if (!still) {
++            SDL_SendTouch(ts, SWITCH_TOUCH_ID, (SDL_FingerID)switch_fingers[j].id + 1, window, SDL_EVENT_FINGER_UP,
++                          switch_fingers[j].x, switch_fingers[j].y, 0.0f);
++        }
++    }
++    // Down (new) or moved.
++    for (int i = 0; i < count; i += 1) {
++        int was = -1;
++        for (int j = 0; j < switch_finger_count; j += 1) {
++            if (switch_fingers[j].id == now[i].id) {
++                was = j;
++            }
++        }
++        if (was < 0) {
++            SDL_SendTouch(ts, SWITCH_TOUCH_ID, (SDL_FingerID)now[i].id + 1, window, SDL_EVENT_FINGER_DOWN, now[i].x, now[i].y, 1.0f);
++        } else if (switch_fingers[was].x != now[i].x || switch_fingers[was].y != now[i].y) {
++            SDL_SendTouchMotion(ts, SWITCH_TOUCH_ID, (SDL_FingerID)now[i].id + 1, window, now[i].x, now[i].y, 1.0f);
++        }
++    }
++    SDL_memcpy(switch_fingers, now, sizeof(SwitchFinger) * (size_t)count);
++    switch_finger_count = count;
++}
++
+ static bool SWITCH_VideoInit(SDL_VideoDevice *_this)
+ {
+     SDL_DisplayMode mode;
+@@ -215,12 +274,16 @@
+     if (SDL_AddBasicVideoDisplay(&mode) == 0) {
+         return false;
+     }
++    hidInitializeTouchScreen();
++    SDL_AddTouch(SWITCH_TOUCH_ID, SDL_TOUCH_DEVICE_DIRECT, "Switch touch screen");
+     return true;
+ }
+ 
+ static void SWITCH_VideoQuit(SDL_VideoDevice *_this)
+ {
+     (void)_this;
++    SDL_DelTouch(SWITCH_TOUCH_ID);
++    switch_finger_count = 0;
+ }
+ 
+ static bool SWITCH_CreateWindow(SDL_VideoDevice *_this, SDL_Window *window, SDL_PropertiesID create_props)
+@@ -258,6 +321,7 @@
+     if (!appletMainLoop()) {
+         SDL_SendQuit();
+     }
++    SWITCH_PumpTouch();
+ }
+ 
+ // ---------------------------------------------------------------------------

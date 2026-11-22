@@ -6,6 +6,9 @@
 
 #include <algorithm>
 #include <cstring>
+#if defined(__SWITCH__)
+#include <SDL3/SDL.h>
+#endif
 
 namespace gt3r::game {
 
@@ -60,7 +63,26 @@ bool same_save_file(const std::string& a, const std::string& b) {
     return x == y;
 }
 
-SaveLibrary::SaveLibrary(std::string dir, bool tracked) : dir_(with_sep(std::move(dir))), tracked_(tracked) {}
+SaveLibrary::SaveLibrary(std::string dir, bool tracked) : dir_(with_sep(std::move(dir))), tracked_(tracked) {
+#if defined(__SWITCH__)
+    // A replacement cut short after the old file was removed (write_save): the missing save from its ".tmp" (the
+    // new save, complete: written before the old file went) or else its ".bak" (the old one), whichever reads first;
+    // the backup goes then (a backup left beside its save would bring it back after a remove or a rename).
+    int count = 0;
+    if (char** names = SDL_GlobDirectory(dir_.c_str(), "*.sav.bak", SDL_GLOB_CASEINSENSITIVE, &count)) {
+        for (int i = 0; i < count; ++i) {
+            const std::string backup = dir_ + names[i];
+            const std::string path = backup.substr(0, backup.size() - 4), tmp = path + ".tmp";
+            if (!host_path_exists(path)) {
+                if (host_path_exists(tmp) && read_save(tmp)) host_rename(tmp, path);
+                else if (read_save(backup)) SDL_CopyFile(backup.c_str(), path.c_str());
+            }
+            if (host_path_exists(path)) SDL_RemovePath(backup.c_str());
+        }
+        SDL_free(names);
+    }
+#endif
+}
 
 std::string SaveLibrary::user_dir(std::string_view disc_key) {
     std::string dir = save_folder() + "saves/";
@@ -216,7 +238,12 @@ bool SaveLibrary::copy(const std::string& path, std::string* new_path, std::stri
     return create(std::move(*s), name, new_path, error);
 }
 
-bool SaveLibrary::remove(const std::string& path) { return host_remove(path); }
+bool SaveLibrary::remove(const std::string& path) {
+    // (and what a replacement cut short leaves: the Switch's backup would bring the save back at the next start)
+    if (host_path_exists(path + ".bak")) host_remove(path + ".bak");
+    if (host_path_exists(path + ".tmp")) host_remove(path + ".tmp");
+    return host_remove(path);
+}
 
 GameState read_any_save(const std::string& path, const GtData& data) {
     if (!host_is_directory(path)) {

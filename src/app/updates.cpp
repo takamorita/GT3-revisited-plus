@@ -38,6 +38,10 @@ Updates& updates() {
 }
 
 bool Updates::enabled(App& app) const {
+#if defined(__SWITCH__)
+    (void)app;
+    return false; // (a homebrew build: no release to update to)
+#endif
     return to_lower(app.config().get("online", "update_check").value_or("on")) != "off";
 }
 
