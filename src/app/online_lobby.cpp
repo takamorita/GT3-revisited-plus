@@ -434,6 +434,11 @@ void OnlineLobby::join_code() {
 void OnlineLobby::host() {
     std::string err;
     net::Session& ns = net::online();
+#ifdef __EMSCRIPTEN__
+    // A browser listens on no port of its own (its datagrams go through the relay server's WebSocket).
+    status("Cannot host by address in a browser: create a session (a code) instead", true);
+    return;
+#endif
     if (!open_host(port_, &err)) {
         status("Cannot host: " + err, true);
         return;
@@ -449,6 +454,12 @@ void OnlineLobby::host() {
 void OnlineLobby::join() {
     std::string err;
     net::Session& ns = net::online();
+#ifdef __EMSCRIPTEN__
+    { // the datagrams go through the relay server's WebSocket (net/socket_web.cpp): its address picks it
+        net::Address unused;
+        net::resolve(server_, 0, unused);
+    }
+#endif
     if (!ns.join(join_address(address_), name_, roster_label(), roster_paint(), &err)) {
         status("Cannot join: " + err, true);
         return;
