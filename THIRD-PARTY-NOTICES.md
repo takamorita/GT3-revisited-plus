@@ -6,6 +6,8 @@ also include the components below; their notices follow.
 | Component | Version | License | Used for |
 |---|---|---|---|
 | [libchdr](https://github.com/rtissera/libchdr) | 0.3.0 | BSD-3-Clause | reading `.chd` disc images |
+| [GT3-revisited-switch](https://github.com/tomplayer07/GT3-revisited-switch) (tomplayer07) | — | MIT | the Nintendo Switch platform layer |
+| SDL 3.4.12, altered (Nintendo Switch build) | 3.4.12 | zlib | `switch/sdl-deko3d`: SDL_GPU on deko3d |
 | LZMA SDK (vendored by libchdr) | 25.01 | Public domain | LZMA-compressed CHD hunks |
 | miniz (vendored by libchdr) | 3.1.1 | MIT, parts Unlicense | Deflate-compressed CHD hunks |
 | zstd (vendored by libchdr) | 1.5.7 | BSD-3-Clause | Zstandard-compressed CHD hunks |
@@ -124,3 +126,20 @@ Anyone is free to copy, modify, publish, use, compile, sell, or distribute the o
 
 libchdr embeds dr_flac (public domain or MIT-0). The copy in
 `third_party/dr_libs` is credited in `README.md`.
+
+## GT3-revisited-switch
+
+The Nintendo Switch platform layer (the devkitA64 build, the start, the SD card's
+disc picker and saves, `src/app/screen_setup.cpp`'s `DiscPickerScreen` and the
+`__SWITCH__` parts of the other files) comes from
+[tomplayer07/GT3-revisited-switch](https://github.com/tomplayer07/GT3-revisited-switch),
+a fork of GT3 Revisited released under the same MIT License (`LICENSE`).
+
+## SDL (altered, Nintendo Switch)
+
+The Nintendo Switch build links an altered version of SDL 3.4.12: a homebrew
+Switch backend, the patches in `switch/sdl-deko3d/sdl-patches/` and the deko3d
+GPU driver of `switch/sdl-deko3d` (`SDL_gpu_deko3d.c` and its shaders), which
+`switch/sdl-deko3d/apply.sh` adds to an SDL source tree. They are under SDL's
+zlib license and marked as altered in `switch/sdl-deko3d/README.md` and at the
+head of `SDL_gpu_deko3d.c`. SDL's own license text ships with SDL.

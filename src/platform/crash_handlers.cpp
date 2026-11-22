@@ -18,6 +18,10 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#elif defined(__SWITCH__)
+// The Switch (libnx): no dlfcn and no POSIX signals for faults (the system reports those): the
+// uncaught C++ errors only.
+#define GT3R_NO_SIGNALS 1
 #else
 #include <dlfcn.h>
 #include <unistd.h>
@@ -115,7 +119,7 @@ LONG WINAPI on_exception(EXCEPTION_POINTERS* info) {
 
 void on_abort(int) { log_file::crash_note("Closed by abort()"); }
 
-#else
+#elif !defined(GT3R_NO_SIGNALS)
 
 // --- POSIX signals -------------------------------------------------------------------
 // Only async-signal-safe work: fixed buffers, no allocation, no stdio (dladdr and
@@ -215,7 +219,7 @@ void install_crash_handlers() {
 #ifdef SDL_PLATFORM_WINDOWS
     g_old_filter = SetUnhandledExceptionFilter(on_exception);
     std::signal(SIGABRT, on_abort);
-#else
+#elif !defined(GT3R_NO_SIGNALS)
     stack_t ss{};
     ss.ss_sp = g_alt_stack;
     ss.ss_size = sizeof(g_alt_stack);

@@ -32,6 +32,9 @@ if(MSVC)
   add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
 else()
   add_compile_options(-Wall -Wextra -Wno-unused-parameter)
+  if(CMAKE_SYSTEM_NAME STREQUAL "NintendoSwitch")
+    add_compile_definitions(_GNU_SOURCE) # (newlib: the POSIX and GNU extensions the code uses)
+  endif()
 endif()
 
 # ---------------------------------------------------------------------------
@@ -70,6 +73,41 @@ endif()
 # Media Foundation.
 if(WIN32)
   target_link_libraries(gt3r_engine PUBLIC ws2_32 mfplat mfreadwrite mfuuid ole32)
+endif()
+# Nintendo Switch (homebrew, devkitA64 + libnx; the platform layer ported from tomplayer07/GT3-revisited-switch):
+# SDL3 with the homebrew Switch backend and SDL_GPU on the Switch's GPU through deko3d (SDL3 built with the
+# deko3d driver, switch/sdl-deko3d, SDL's private GPU driver). The shaders are compiled to DKSH at build time
+# by uam (cmake/switch/deko_shaders.py).
+if(CMAKE_SYSTEM_NAME STREQUAL "NintendoSwitch")
+  target_link_libraries(gt3r_engine PUBLIC
+    -Wl,--start-group
+    SDL3::SDL3
+    deko3d
+    # (SDL's Switch video backend makes OpenGL ES contexts through EGL and Mesa: SDL needs them)
+    EGL
+    GLESv2
+    glapi
+    drm_nouveau
+    nx
+    m
+    -Wl,--end-group
+  )
+  set(GT3R_GLES OFF CACHE BOOL "") # (deko3d draws: no OpenGL ES fallback)
+  block()
+    find_program(GT3R_UAM uam HINTS "$ENV{DEVKITPRO}/tools/bin" REQUIRED)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(_deko_dir ${CMAKE_BINARY_DIR}/generated/deko)
+    file(GLOB _deko_sources ${CMAKE_SOURCE_DIR}/src/render/shaders/*.vert ${CMAKE_SOURCE_DIR}/src/render/shaders/*.frag)
+    add_custom_command(OUTPUT ${_deko_dir}/render/shaders/deko_shaders.h
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/cmake/switch/deko_shaders.py
+              ${CMAKE_SOURCE_DIR}/src/render/shaders ${GT3R_UAM} ${_deko_dir}/render/shaders/deko_shaders.h ${_deko_dir}/work
+      DEPENDS ${_deko_sources} ${CMAKE_SOURCE_DIR}/src/render/shaders/compile_shaders.py ${CMAKE_SOURCE_DIR}/cmake/switch/deko_shaders.py
+      COMMENT "Compiling the shaders for deko3d (uam)"
+      VERBATIM)
+    target_sources(gt3r_engine PRIVATE ${_deko_dir}/render/shaders/deko_shaders.h)
+    target_include_directories(gt3r_engine PUBLIC ${_deko_dir})
+    target_compile_definitions(gt3r_engine PUBLIC GT3R_DEKO=1)
+  endblock()
 endif()
 # The OpenGL ES 3.0 renderer (src/render/gpu_gles.*, docs/dev/RENDERING.md "OpenGL ES"): the
 # fallback for PCs whose GPU SDL_GPU has no backend for (no Vulkan). It compiles to nothing
@@ -152,6 +190,17 @@ else()
   endif()
 endif()
 target_link_libraries(${GT3R_APP_TARGET} PRIVATE gt3r_engine)
+if(CMAKE_SYSTEM_NAME STREQUAL "NintendoSwitch")
+  # The Homebrew Menu's title, author, version and icon (NACP and the NRO's icon; 256 x 256 JPEG).
+  set(GT3R_SWITCH_AUTHOR "GT3 Revisited contributors" CACHE STRING "The Homebrew Menu's author line")
+  set(GT3R_SWITCH_ICON ${CMAKE_SOURCE_DIR}/packaging/switch_icon.jpg CACHE FILEPATH "The Homebrew Menu's icon")
+  set(GT3R_SWITCH_NACP ${CMAKE_BINARY_DIR}/gt3r.nacp)
+  add_custom_command(TARGET ${GT3R_APP_TARGET} POST_BUILD
+    COMMAND nacptool --create "GT3 Revisited" "${GT3R_SWITCH_AUTHOR}" "${PROJECT_VERSION}" ${GT3R_SWITCH_NACP}
+    COMMAND elf2nro $<TARGET_FILE:${GT3R_APP_TARGET}> ${CMAKE_BINARY_DIR}/gt3r.nro
+      --icon=${GT3R_SWITCH_ICON} --nacp=${GT3R_SWITCH_NACP}
+    COMMENT "Building gt3r.nro")
+endif()
 
 # Windows: ANGLE (OpenGL ES on Direct3D 11) for the OpenGL ES renderer, copied next to gt3r.exe
 # and packaged with it: libEGL.dll, libGLESv2.dll and LICENSE-ANGLE.txt, built with vcpkg by

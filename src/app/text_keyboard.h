@@ -72,8 +72,9 @@ private:
 // one, left deletes, A or Start finishes, B cancels.
 TextKeyboard::Result text_field_event(const SDL_Event& e, std::string& s, bool pad_typing);
 
-// Whether a text field types on TextKeyboard: in a VR headset, on a phone or tablet (App::touch_ui), or `via_pad`
-// (the field was chosen with a controller, where a screen asks for that).
+// Whether a text field types on TextKeyboard: in a VR headset, on a phone or tablet (App::touch_ui), `via_pad`
+// (the field was chosen with a controller, where a screen asks for that), or on a Switch with nothing else to type
+// with (its SDL has no keyboard and no system screen keyboard).
 bool use_game_keyboard(App& app, bool via_pad = false);
 // SDL text input for a field. With `game_keyboard` the system's screen keyboard stays closed while
 // a real keyboard still types into the field (text_field_event).

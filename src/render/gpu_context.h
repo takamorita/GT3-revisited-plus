@@ -18,6 +18,9 @@
 #include "base/bytes.h"
 #include "render/gpu_gles.h" // the OpenGL ES fallback (GT3R_GLES): routes the SDL_GPU calls
 #include "xr/xr_session.h"   // VR builds (GT3R_XR)
+#if GT3R_DEKO
+#include "render/shaders/deko_shaders.h" // the Switch's deko3d shaders (build directory: cmake/switch/deko_shaders.py)
+#endif
 
 #include <algorithm>
 #include <array>
@@ -127,12 +130,20 @@ struct ShaderCode {
     const unsigned char* spv;
     size_t spv_size;
     const char *msl, *gles, *gles_blocks, *gles_samplers;
+    const unsigned char* dksh = nullptr; // deko3d (Switch, GT3R_DEKO): generated at build time
+    size_t dksh_size = 0;
 };
+#if GT3R_DEKO
+#define GT3R_SHADER_DKSH(n) , ::gt3r::render::shaders::n##_dksh, sizeof(::gt3r::render::shaders::n##_dksh)
+#else
+#define GT3R_SHADER_DKSH(n)
+#endif
 #define GT3R_SHADER_CODE(n)                                                                                      \
     ::gt3r::render::ShaderCode {                                                                                 \
         ::gt3r::render::shaders::n##_spv, sizeof(::gt3r::render::shaders::n##_spv),                              \
             ::gt3r::render::shaders::n##_msl, ::gt3r::render::shaders::n##_gles,                                 \
             ::gt3r::render::shaders::n##_gles_blocks, ::gt3r::render::shaders::n##_gles_samplers                 \
+            GT3R_SHADER_DKSH(n)                                                                                  \
     }
 
 class GpuContext {

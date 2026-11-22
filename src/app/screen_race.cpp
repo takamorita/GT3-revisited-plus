@@ -391,6 +391,7 @@ void RaceScreen::init(App& app) {
     // its start; otherwise a new song, as GT3 takes one every run (music §2.1).
     if (race::same_song_next_race(app.config().get("music", "next_race").value_or("")))
         music_.set_first_song(app.config().get("music", "race_song").value_or(""));
+    music_.prefetch_next(app.audio(), *app.vfs()); // (Switch: the run's first song, read ahead while it loads)
     rumble_on_ = menu::flow::option_value(&app.config(), "vib1") != "off";
     rumble2_on_ = menu::flow::option_value(&app.config(), "vib2") != "off";
     wheel_force_on_ = menu::flow::option_value(&app.config(), "force_feedback_1p") != "off";

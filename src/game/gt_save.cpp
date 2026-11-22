@@ -680,6 +680,9 @@ std::string user_data_dir() {
     // its data in one folder of its own, which it moves, backs up and keeps through updates. It wins
     // over portable.ini and the per-user folder.
     if (std::string launcher = platform::launcher_data_dir(); !launcher.empty()) return launcher;
+#if defined(__SWITCH__)
+    return "sdmc:/switch/gt3r/"; // (beside the .nro: the disc image, saves, config and log)
+#endif
 #if defined(SDL_PLATFORM_IOS)
     // iOS: the app's Documents, which the Files app and Finder show as GT3 Revisited
     // (UIFileSharingEnabled): mods and the disc image go in, screenshots and saves come out, as
@@ -716,15 +719,48 @@ bool write_save(const std::string& path, const GameState& s, std::string* error)
         if (error) *error = "cannot write " + tmp;
         return false;
     }
+#if defined(__SWITCH__)
+    // libnx does not rename over an existing file: the last complete save is kept as .bak while the old file is
+    // removed and the new one renamed (read_save and SaveLibrary fall back to it after a power loss in between).
+    const std::string backup = path + ".bak";
+    const bool replacing = host_path_exists(path);
+    if (replacing) {
+        if (!SDL_CopyFile(path.c_str(), backup.c_str())) {
+            if (error) *error = "cannot back up " + path + ": " + SDL_GetError();
+            return false;
+        }
+        if (!SDL_RemovePath(path.c_str())) {
+            if (error) *error = "cannot replace " + path + ": " + SDL_GetError();
+            return false;
+        }
+    }
+#endif
     if (!host_rename(tmp, path)) {
-        if (error) *error = "cannot rename to " + path + ": " + SDL_GetError();
+        std::string reason = "cannot rename to " + path + ": " + SDL_GetError();
+#if defined(__SWITCH__)
+        if (replacing && !SDL_CopyFile(backup.c_str(), path.c_str()))
+            reason += "; restore failed (previous save at " + backup + "): " + SDL_GetError();
+#endif
+        if (error) *error = reason;
         return false;
     }
+#if defined(__SWITCH__)
+    // Replaced: the backup goes, or it would bring the save back after the player removed or renamed it.
+    if (replacing) SDL_RemovePath(backup.c_str());
+#endif
     return true;
 }
 
 std::optional<GameState> read_save(const std::string& path, std::string* error) {
     std::optional<Bytes> b = read_host_file(path);
+#if defined(__SWITCH__)
+    // A replacement cut short (write_save): the new save in ".tmp" is complete (written before the old file went),
+    // else the old one in ".bak".
+    if (!b && !host_path_exists(path)) {
+        b = read_host_file(path + ".tmp");
+        if (!b) b = read_host_file(path + ".bak");
+    }
+#endif
     if (!b) {
         if (error) *error = "no save at " + path;
         return std::nullopt;

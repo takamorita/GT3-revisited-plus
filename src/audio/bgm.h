@@ -100,6 +100,9 @@ public:
     const sound::MadsTrack* current_track() const { return track_; }
     // +1 at every play and stop: tells a new piece (or the same one restarted) apart.
     u32 generation() const { return generation_; }
+    // The disc file stream `id` plays for `index` (>= 0, as play's), without playing it; "" for a sequence, a
+    // random pick (index < 0) or an index past the list.
+    std::string stream_path(Vfs& vfs, int id, int index);
 
 private:
     bool load(Vfs& vfs);

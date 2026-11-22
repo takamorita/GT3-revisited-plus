@@ -5,6 +5,8 @@
 #include "base/log.h"
 #include "vfs/vfs.h"
 
+#include <SDL3/SDL_hints.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -48,6 +50,9 @@ private:
 
 // Opens a device for each stream on physical device `phys`; false (none left open) if either fails.
 bool open_pair(SDL_AudioDeviceID phys, SDL_AudioDeviceID& music, SDL_AudioDeviceID& voices) {
+#if defined(__SWITCH__)
+    SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, "2048"); // (AUDOUT: fewer, bigger buffers)
+#endif
     music = SDL_OpenAudioDevice(phys, &kMusicSpec);
     voices = music ? SDL_OpenAudioDevice(phys, &kVoiceSpec) : 0;
     if (voices) return true;
@@ -344,6 +349,9 @@ void SDLCALL AudioEngine::feed_voices(void* user, SDL_AudioStream* stream, int a
     // Render in small blocks so parameter changes land with low latency.
     size_t frames = size_t(additional) / 4;
     if (frames == 0) frames = 1;
+#if defined(__SWITCH__)
+    if (frames < 512) frames = 512;
+#endif
     std::vector<s16> buf(frames * 2);
     self->voices_.mix(buf.data(), frames);
     SDL_PutAudioStreamData(stream, buf.data(), int(buf.size() * sizeof(s16)));
@@ -356,6 +364,9 @@ bool AudioEngine::play_music(Vfs& vfs, const std::string& path, bool loop, float
     try {
         std::string src = vfs.source_of(path);
         const Volume::Entry* e = vfs.base() ? vfs.base()->find(path) : nullptr;
+#if defined(__SWITCH__)
+        e = nullptr; // (read whole: the SD card's reads on the audio thread left gaps)
+#endif
         if (src == "disc" && e && !e->compressed) {
             // Stream directly from the disc image; no need to load ~10 MB.
             Volume* vol = vfs.base();
