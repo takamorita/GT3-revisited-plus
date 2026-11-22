@@ -5,6 +5,7 @@
 
 #include "app/online_pickers.h"
 #include "app/screen_race_impl.h"
+#include "platform/hooks.h"
 #include "race/course_ahead.h"
 
 #include "base/parallel_for.h"
@@ -562,6 +563,7 @@ void RaceScreen::restart(bool built) {
         recorder_.set_custom_colors(std::move(colors));
     }
     begin_license();
+    platform::on_race_start(); // (a platform's clocks for the start)
 }
 
 void RaceScreen::take_live_condition() {
