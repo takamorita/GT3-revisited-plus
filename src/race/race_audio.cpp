@@ -204,14 +204,8 @@ std::optional<RaceMusic::Played> RaceMusic::peek_next() const {
 }
 
 void RaceMusic::prefetch_next(AudioEngine& audio, Vfs& vfs) {
-#if defined(__SWITCH__)
-    const std::optional<Played> p = peek_next();
-    if (!p || p->custom) return;
-    const std::string path = audio.bgm().stream_path(vfs, bgm::kRace, RacePlaylist::track_index(p->id, song_ids_));
-    if (!path.empty()) vfs.prefetch({path});
-#else
+    // (0.8.0 has no Vfs::prefetch: the next song is not read ahead.)
     (void)audio, (void)vfs;
-#endif
 }
 
 bool RaceMusic::play(AudioEngine& audio, Vfs& vfs, const Played& song, float volume, bool resume) {
