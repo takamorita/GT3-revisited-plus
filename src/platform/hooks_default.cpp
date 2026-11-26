@@ -5,9 +5,12 @@
 
 #include "platform/hooks.h"
 
+#include <thread>
+
 namespace gt3r::platform {
 
 void background_thread() {}
+unsigned worker_cores() { return std::thread::hardware_concurrency(); }
 
 #if !defined(__EMSCRIPTEN__)
 void on_start() {}
