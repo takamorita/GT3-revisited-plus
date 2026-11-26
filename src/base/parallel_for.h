@@ -4,6 +4,8 @@
 // index in turn; returns when all are done. A thread that cannot start leaves its share to the others. `work` must
 // not throw.
 
+#include "platform/hooks.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
@@ -22,7 +24,10 @@ void parallel_for(size_t n, unsigned threads, const Work& work) {
     std::vector<std::thread> helpers;
     for (size_t t = 1; t < std::min<size_t>(n, threads); ++t) {
         try {
-            helpers.emplace_back(run);
+            helpers.emplace_back([&run] {
+                platform::background_thread();
+                run();
+            });
         } catch (const std::exception&) {
             break;
         }
