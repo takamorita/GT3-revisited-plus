@@ -18,6 +18,9 @@ void on_quit();
 // Called first in a worker thread (reading ahead, building ahead, decoding): a platform may place its workers here
 // (where a thread starts on its creator's core, a worker takes the main thread's time). Nothing elsewhere.
 void background_thread();
+// How many threads a load's builders may use at once (the default: std::thread::hardware_concurrency(), 0 when not
+// known).
+unsigned worker_cores();
 
 // The time this frame waited for the GPU, for the dynamic resolution: `present_ms` in SDL_RenderPresent, the frame
 // took `frame_ms`, `work_ms` of which this iteration's own work. Called every frame after the present, also while the

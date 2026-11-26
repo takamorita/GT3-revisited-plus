@@ -123,6 +123,9 @@ void background_thread() {
     if (R_FAILED(rc)) LOG_WARN("Worker thread: could not move it off core 0 (0x%x)", unsigned(rc));
 }
 
+// The application's cores: 0 (the main thread) to 2. (libnx's std::thread::hardware_concurrency() gives 0.)
+unsigned worker_cores() { return 3; }
+
 double gpu_wait_ms(double present_ms, double, double) {
     if (!g_noted) { // the first frame: the log file is open
         g_noted = true;
@@ -143,6 +146,10 @@ double gpu_wait_ms(double present_ms, double, double) {
 // On battery 460.8 MHz at most, the official handheld ceiling: the first Switch (Erista) is said to lose power above it
 // without the charger (sys-clk caps there too unless told otherwise).
 void on_race_start() {
+    u64 used = 0, total = 0;
+    if (R_SUCCEEDED(svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0)) &&
+        R_SUCCEEDED(svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0)))
+        LOG_INFO("Memory: %.1f of %.1f MiB used", double(used) / 1048576.0, double(total) / 1048576.0);
     if (!hosversionAtLeast(8, 0, 0)) return;
     constexpr double seconds = 15.0;
     double mhz = 768.0;

@@ -1041,7 +1041,7 @@ void RaceScreen::load_opponent_cars(App& app, const RaceField& f) {
     // that many at a time: each group's uploads, left for this thread (render::DeferredUploads), run before the next
     // starts, so only a group's textures wait for them. The disc is read by one builder at a time (a mod's files come
     // from its archive).
-    const unsigned threads = std::clamp(std::thread::hardware_concurrency(), 1u, 5u);
+    const unsigned threads = std::clamp(platform::worker_cores(), 1u, 5u);
     std::vector<const Opponent*> todo;
     std::set<race::KeptModels<CarVisual>::Key> queued;
     for (const Opponent& o : opponents)
