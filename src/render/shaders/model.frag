@@ -201,7 +201,9 @@ vec3 env_color(vec3 dir) {
 // grade2.z 2 the tables are the app's own (DrawOptions::PostGrade::table, texture u_sphere).
 vec3 grade_table(float i, float inv) {
     // An app's own table (grade2.z 2): the three levels for input i, texel i of u_sphere.
+#ifndef GT3R_UAM // (uam: read in gt3_grade instead)
     if (u.grade2.z > 1.5) return floor(texelFetch(u_sphere, ivec2(int(i), 0), 0).rgb * 255.0 + 0.5);
+#endif
     float t = (i / 255.0 - u.grade2.x) * inv;
     if (i > 0.5) t = clamp(t, 0.0, 1.0);
     vec3 g = clamp(u.grade.rgb, 0.0, 1.0);
@@ -217,6 +219,13 @@ vec3 gt3_grade(vec3 c) {
     float invi = di == 0.0 ? 0.0 : 1.0 / di;
     ivec3 lri = ivec3(grade_table(float(bi.r), invi)), lgi = ivec3(grade_table(float(bi.g), invi)),
           lbi = ivec3(grade_table(float(bi.b), invi));
+    // An app's own table: read here, not in grade_table, as uam compiled the early return around that read wrongly
+    // (gray specks over the race picture on hardware, also with no table given).
+    if (u.grade2.z > 1.5) {
+        lri = ivec3(floor(texelFetch(u_sphere, ivec2(bi.r, 0), 0).rgb * 255.0 + 0.5));
+        lgi = ivec3(floor(texelFetch(u_sphere, ivec2(bi.g, 0), 0).rgb * 255.0 + 0.5));
+        lbi = ivec3(floor(texelFetch(u_sphere, ivec2(bi.b, 0), 0).rgb * 255.0 + 0.5));
+    }
     int spi = int(min(128.0 * u.grade.w, 255.0));
     int mi = max(128 - spi, 0);
     vec3 wi = vec3(0.30, 0.59, 0.11);
