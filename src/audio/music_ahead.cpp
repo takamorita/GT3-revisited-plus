@@ -1,10 +1,8 @@
 #include "audio/music_ahead.h"
 
-#include "audio/music_window.h"
 #include "base/log.h"
 #include "vfs/vfs.h"
 
-#include <algorithm>
 #include <chrono>
 #include <future>
 #include <mutex>
@@ -43,11 +41,6 @@ void start_music_ahead(std::shared_ptr<Vfs> vfs, const std::string& path) {
         // (`vfs` is kept by the thread: the disc may be closed meanwhile.)
         a.work = std::async(std::launch::async, [vfs = std::move(vfs), path]() -> std::shared_ptr<Bytes> {
             try {
-                if (const Volume::Entry* e = disc_music_entry(*vfs, path)) { // (a song of the disc: its start only)
-                    Bytes head(std::min<size_t>(e->size, MusicWindow::kHeadBytes));
-                    vfs->base()->read_range(*e, 0, head.data(), head.size());
-                    return std::make_shared<Bytes>(std::move(head));
-                }
                 std::optional<Bytes> bytes = vfs->read(path);
                 if (bytes) return std::make_shared<Bytes>(std::move(*bytes));
             } catch (const std::exception& e) {
