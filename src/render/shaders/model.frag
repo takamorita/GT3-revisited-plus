@@ -213,19 +213,12 @@ vec3 grade_table(float i, float inv) {
 vec3 gt3_grade(vec3 c) {
 #ifdef GT3R_UAM
     // The same in integers for the Switch's deko3d build: uam (deko3d's shader compiler) got the float form below wrong
-    // for some inputs (cyan specks over the race picture on hardware; measured 2026-11-16).
+    // for some inputs (cyan specks over the race picture on hardware; measured 2026-11-16). The levels and curve come
+    // as a table too (View3D builds it on the CPU, grade2.z 2): three reads, no formula and no branch.
     ivec3 bi = ivec3(floor(clamp(c, 0.0, 1.0) * 255.0 + 0.5));
-    float di = u.grade2.y - u.grade2.x;
-    float invi = di == 0.0 ? 0.0 : 1.0 / di;
-    ivec3 lri = ivec3(grade_table(float(bi.r), invi)), lgi = ivec3(grade_table(float(bi.g), invi)),
-          lbi = ivec3(grade_table(float(bi.b), invi));
-    // An app's own table: read here, not in grade_table, as uam compiled the early return around that read wrongly
-    // (gray specks over the race picture on hardware, also with no table given).
-    if (u.grade2.z > 1.5) {
-        lri = ivec3(floor(texelFetch(u_sphere, ivec2(bi.r, 0), 0).rgb * 255.0 + 0.5));
-        lgi = ivec3(floor(texelFetch(u_sphere, ivec2(bi.g, 0), 0).rgb * 255.0 + 0.5));
-        lbi = ivec3(floor(texelFetch(u_sphere, ivec2(bi.b, 0), 0).rgb * 255.0 + 0.5));
-    }
+    ivec3 lri = ivec3(floor(texelFetch(u_sphere, ivec2(bi.r, 0), 0).rgb * 255.0 + 0.5));
+    ivec3 lgi = ivec3(floor(texelFetch(u_sphere, ivec2(bi.g, 0), 0).rgb * 255.0 + 0.5));
+    ivec3 lbi = ivec3(floor(texelFetch(u_sphere, ivec2(bi.b, 0), 0).rgb * 255.0 + 0.5));
     int spi = int(min(128.0 * u.grade.w, 255.0));
     int mi = max(128 - spi, 0);
     vec3 wi = vec3(0.30, 0.59, 0.11);

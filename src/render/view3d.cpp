@@ -269,14 +269,26 @@ bool View3D::Streamed::upload(SDL_GPUDevice* dev, SDL_GPUCommandBuffer* cmd, con
     return true;
 }
 
-std::array<u8, 3> post_grade_pixel(const DrawOptions::PostGrade& g, u8 r, u8 gr, u8 b) {
+// One entry of the levels-and-curve table: output channel c's level for input level i.
+static float post_grade_level(const DrawOptions::PostGrade& g, float i, int c) {
     const float d = g.white - g.black, inv = d == 0 ? 0.0f : 1.0f / d;
+    float t = (i / 255.0f - g.black) * inv;
+    if (i > 0.5f) t = std::clamp(t, 0.0f, 1.0f); // entry 0 unclamped
+    const float k = std::clamp(g.curve[c], 0.0f, 1.0f);
+    return std::floor(std::clamp(255.0f * (t * t + 2.0f * k * t * (1.0f - t)), 0.0f, 255.0f));
+}
+
+std::array<std::array<u8, 3>, 256> post_grade_table(const DrawOptions::PostGrade& g) {
+    std::array<std::array<u8, 3>, 256> t{};
+    for (size_t i = 0; i < 256; ++i)
+        for (size_t c = 0; c < 3; ++c) t[i][c] = u8(post_grade_level(g, float(i), int(c)));
+    return t;
+}
+
+std::array<u8, 3> post_grade_pixel(const DrawOptions::PostGrade& g, u8 r, u8 gr, u8 b) {
     auto table = [&](float i, int c) {
         if (g.own_table) return float(g.table[size_t(i)][size_t(c)]);
-        float t = (i / 255.0f - g.black) * inv;
-        if (i > 0.5f) t = std::clamp(t, 0.0f, 1.0f); // entry 0 unclamped
-        const float k = std::clamp(g.curve[c], 0.0f, 1.0f);
-        return std::floor(std::clamp(255.0f * (t * t + 2.0f * k * t * (1.0f - t)), 0.0f, 255.0f));
+        return post_grade_level(g, i, c);
     };
     const float in[3] = {float(r), float(gr), float(b)}, w[3] = {0.30f, 0.59f, 0.11f};
     const float sp = std::min(128.0f * g.saturation, 255.0f), m = std::max(128.0f - sp, 0.0f);
@@ -805,9 +817,28 @@ void View3D::draw(SDL_Renderer* renderer, const SDL_FRect& rect, const Mat4& vie
         pt.cycle = cycle;
         SDL_GPUDepthStencilTargetInfo pd = dt;
         pd.store_op = SDL_GPU_STOREOP_DONT_CARE;
-        SDL_GPUTexture* table = opt.post_grade.on && opt.post_grade.own_table ? grade_table_texture(cmd, opt.post_grade) : nullptr;
+        // The grade reads a 256-entry table: the app's own, or the one its levels and curve make (built here, as the
+        // shader on the Switch has no formula path any more). With no table the picture is left ungraded.
+        DrawOptions::PostGrade tabled;
+        const DrawOptions::PostGrade* grade = opt.post_grade.on ? &opt.post_grade : nullptr;
+        SDL_GPUTexture* table = nullptr;
+        if (grade) {
+            if (!grade->own_table) {
+                tabled = opt.post_grade;
+                tabled.table = post_grade_table(opt.post_grade);
+                tabled.own_table = true;
+                grade = &tabled;
+            }
+            table = grade_table_texture(cmd, *grade);
+            if (!table) {
+                static bool warned = false;
+                if (!warned) LOG_WARN("3D grade table texture unavailable: the post pass is drawn ungraded");
+                warned = true;
+                grade = nullptr;
+            }
+        }
         pass = SDL_BeginGPURenderPass(cmd, &pt, 1, single ? nullptr : &pd);
-        encode_post(cmd, pass, staged, pw, ph, 1.0f, opt.post_grade.on ? &opt.post_grade : nullptr, table, single);
+        encode_post(cmd, pass, staged, pw, ph, 1.0f, grade, table, single);
         if (vignette) encode_screen(cmd, pass, *opt.vignette, screen.vignette, false);
         if (opt.dissolve > 0 && snap_valid_)
             encode_post(cmd, pass, snap_, snap_w_, snap_h_, std::min(opt.dissolve, 1.0f), nullptr, nullptr, single);

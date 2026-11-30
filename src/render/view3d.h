@@ -227,6 +227,9 @@ struct DrawOptions {
 
 // The grade pass's arithmetic on one 8-bit pixel: model.frag's gt3_grade on the CPU (tests).
 std::array<u8, 3> post_grade_pixel(const DrawOptions::PostGrade& g, u8 r, u8 gr, u8 b);
+// The levels-and-curve tables of `g` (its black, white and curve) as an app's own table
+// (PostGrade::table): the same values the shader's formula and post_grade_pixel give.
+std::array<std::array<u8, 3>, 256> post_grade_table(const DrawOptions::PostGrade& g);
 
 // The GS's 8-bit arithmetic on one textured, fogged pixel: model.frag's gs_texel, gs_color and
 // gs_fog on the CPU (tests). `texel` as the texture filter returns it (0..255, fractional between
