@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 using namespace gt3r;
 using namespace gt3r::render;
@@ -375,6 +376,46 @@ TEST(render_post_grade_own_table) {
     o = post_grade_pixel(g, 0, 0, 0);
     // channel 0's table at 0 is 255 for all three inputs: (trunc(255 x 38 / 128) + trunc(255 x 75 / 128) + trunc(255 x 14 / 128))
     CHECK(o[0] == 75 + 149 + 27);
+}
+
+// The table View3D::draw hands the shader (post_grade_table, own_table) grades every pixel as the formula does.
+TEST(render_post_grade_table_matches_formula) {
+    using G = DrawOptions::PostGrade;
+    std::vector<G> configs;
+    G id;
+    configs.push_back(id);
+    G lv;
+    lv.white = 0.8f;
+    configs.push_back(lv);
+    G red;
+    red.curve[0] = 1, red.curve[1] = 0, red.curve[2] = 0, red.saturation = 0;
+    configs.push_back(red);
+    G bright;
+    bright.curve[0] = bright.curve[1] = bright.curve[2] = 1;
+    configs.push_back(bright);
+    G neg;
+    neg.black = 0.9f, neg.white = 0.2f;
+    configs.push_back(neg);
+    G q;
+    q.black = 0.17f, q.white = 0.2f, q.curve[0] = q.curve[1] = q.curve[2] = 0;
+    configs.push_back(q);
+    G ss;
+    ss.white = 0.8f, ss.curve[0] = 0.87f, ss.curve[1] = 0.90f, ss.curve[2] = 0.95f;
+    configs.push_back(ss);
+    ss.saturation = 1.5f;
+    configs.push_back(ss);
+    const u8 colors[][3] = {{255, 0, 0}, {0, 255, 0}, {0, 0, 255}, {10, 100, 200}, {200, 100, 10}, {255, 255, 0}, {1, 2, 3}};
+    int bad = 0;
+    for (const G& cfg : configs) {
+        G tabled = cfg;
+        tabled.table = post_grade_table(cfg);
+        tabled.own_table = true;
+        for (int v = 0; v < 256; ++v)
+            if (post_grade_pixel(tabled, u8(v), u8(v), u8(v)) != post_grade_pixel(cfg, u8(v), u8(v), u8(v))) ++bad;
+        for (const auto& c : colors)
+            if (post_grade_pixel(tabled, c[0], c[1], c[2]) != post_grade_pixel(cfg, c[0], c[1], c[2])) ++bad;
+    }
+    CHECK(bad == 0);
 }
 
 TEST(render_gs_pixel_truncates) {
