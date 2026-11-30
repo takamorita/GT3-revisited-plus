@@ -1509,6 +1509,7 @@ private:
     ReplayDirector director_;
     ReverbAmbience ambience_;
     RaceMusic music_;
+    bool config_unsaved_ = false; // the playlist / song playing changed in the config: written in ~RaceScreen
     int music_start_type_ = 2;          // the field event's start type (start jingle; music §2)
     double music_license_end_s_ = -1;   // the live licence run's end (race time), for its replay's finish cue
     bool music_license_failed_ = false; // the live licence run failed (its replay's fail jingle; music §3.1)

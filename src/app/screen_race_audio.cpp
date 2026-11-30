@@ -74,7 +74,9 @@ void RaceScreen::music_cues(App& app) {
         app.config().set("music", "race_song", *song);
         save = true;
     }
-    if (save) app.save_config();
+    // Kept in the config in memory and written when the race closes (~RaceScreen): written here, the SD card stopped
+    // the Switch's race for about 200 ms at every new song.
+    if (save) config_unsaved_ = true;
     if (music_.take_custom_change()) app.music_library().save_playlist();
 }
 

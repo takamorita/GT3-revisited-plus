@@ -76,6 +76,9 @@ public:
     // `resume` false: a race paused on its pause screen stays silent (the new piece waits for
     // resume_music()); otherwise a new piece always plays.
     bool play_music(Vfs& vfs, const std::string& path, bool loop, float volume = 1.0f, bool resume = true);
+    // Reads the song `path` ahead on a thread when play_music would read it whole (audio/music_ahead.h); a song
+    // streamed from the disc image needs none.
+    void prefetch_music(Vfs& vfs, const std::string& path);
     // The same for one of the player's own music files (a host path; music_file.h), its samples
     // scaled by `trim` (its loudness gain, race/custom_music.h) on top of the level.
     bool play_music_file(const std::string& path, bool loop, float volume = 1.0f, bool resume = true, float trim = 1.0f);
