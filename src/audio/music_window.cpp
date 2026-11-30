@@ -27,6 +27,7 @@ MusicWindow::~MusicWindow() {
     {
         std::lock_guard lock(mutex_);
         stop_ = true;
+        if (underruns_) LOG_WARN("Music: window ran dry %u times", underruns_);
     }
     wake_.notify_all();
     if (thread_.joinable()) thread_.join();
