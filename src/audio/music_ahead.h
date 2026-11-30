@@ -21,6 +21,8 @@ namespace gt3r::audio {
 // or has not been taken (play_music then reads its own song as before).
 void start_music_ahead(std::shared_ptr<Vfs> vfs, const std::string& path);
 
+// (A song of the disc image is read only as far as its start, MusicWindow::kHeadBytes: the rest comes through the
+// window, audio/music_window.h.)
 // The song `path` of `vfs` as the thread read it (waiting for it if it is still reading); null when none was
 // started for it, or it could not read it. A read for another song is let go.
 std::shared_ptr<Bytes> take_music_ahead(const Vfs* vfs, const std::string& path);
