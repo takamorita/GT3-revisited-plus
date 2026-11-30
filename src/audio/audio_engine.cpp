@@ -1,6 +1,7 @@
 #include "audio/audio_engine.h"
 
 #include "audio/music_ahead.h"
+#include "audio/music_window.h"
 #include "audio/music_file.h"
 #include "base/config.h"
 #include "base/log.h"
@@ -358,23 +359,11 @@ void SDLCALL AudioEngine::feed_voices(void* user, SDL_AudioStream* stream, int a
     SDL_PutAudioStreamData(stream, buf.data(), int(buf.size() * sizeof(s16)));
 }
 
-namespace {
-// A song streamed straight from the disc image (not read whole): an uncompressed disc file (not on the Switch: its
-// SD card's reads on the audio thread left gaps, so a song is read whole there).
-const Volume::Entry* streamed_from_disc(const Vfs& vfs, const std::string& path) {
-#if defined(__SWITCH__)
-    (void)vfs, (void)path;
-    return nullptr;
-#else
-    if (vfs.source_of(path) != "disc") return nullptr;
-    const Volume::Entry* e = vfs.base() ? vfs.base()->find(path) : nullptr;
-    return e && !e->compressed ? e : nullptr;
-#endif
-}
-} // namespace
-
 void AudioEngine::prefetch_music(Vfs& vfs, const std::string& path) {
-    if (!music_stream_ || streamed_from_disc(vfs, path)) return;
+    if (!music_stream_) return;
+#if !defined(__SWITCH__)
+    if (audio::disc_music_entry(vfs, path)) return; // (streamed straight from the disc image)
+#endif
     audio::start_music_ahead(vfs.weak_from_this().lock(), path);
 }
 
@@ -383,7 +372,30 @@ bool AudioEngine::play_music(Vfs& vfs, const std::string& path, bool loop, float
     std::unique_ptr<AdsStream> stream;
     std::shared_ptr<Bytes> data;
     try {
-        if (const Volume::Entry* e = streamed_from_disc(vfs, path)) {
+        const Volume::Entry* e = audio::disc_music_entry(vfs, path);
+#if defined(__SWITCH__)
+        // The SD card's reads on the audio thread left gaps in a song streamed straight from the image, so a song
+        // plays through a window a thread keeps read (audio/music_window.h): its start is read ahead, the rest in
+        // pieces in front of the playing position. Never read whole.
+        std::shared_ptr<Vfs> owner = e ? vfs.weak_from_this().lock() : nullptr;
+        if (e && owner) {
+            Volume* vol = vfs.base();
+            const Volume::Entry entry = *e;
+            std::shared_ptr<Bytes> head = audio::take_music_ahead(&vfs, path);
+            if (!head) {
+                head = std::make_shared<Bytes>(std::min<size_t>(entry.size, audio::MusicWindow::kHeadBytes));
+                vol->read_range(entry, 0, head->data(), head->size());
+            }
+            AdsHeader h = AdsHeader::parse(*head);
+            if (u64(h.body_offset) + h.body_size > entry.size) throw FormatError("ADS truncated");
+            auto window = std::make_shared<audio::MusicWindow>(
+                [owner, vol, entry](u64 off, void* out, size_t len) { vol->read_range(entry, off, out, len); },
+                entry.size, head);
+            stream = std::make_unique<AdsStream>(
+                h, [window](u64 off, void* out, size_t len) { window->read(off, out, len); }, loop);
+        } else
+#else
+        if (e) {
             // Stream directly from the disc image; no need to load ~10 MB.
             Volume* vol = vfs.base();
             Bytes head(AdsHeader::kHeaderBytes);
@@ -392,7 +404,9 @@ bool AudioEngine::play_music(Vfs& vfs, const std::string& path, bool loop, float
             Volume::Entry entry = *e;
             stream = std::make_unique<AdsStream>(
                 h, [vol, entry](u64 off, void* out, size_t len) { vol->read_range(entry, off, out, len); }, loop);
-        } else {
+        } else
+#endif
+        {
             data = audio::take_music_ahead(&vfs, path); // (read on a thread while the song before it played)
             if (!data) {
                 auto bytes = vfs.read(path);
