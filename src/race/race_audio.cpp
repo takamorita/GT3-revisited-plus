@@ -204,8 +204,10 @@ std::optional<RaceMusic::Played> RaceMusic::peek_next() const {
 }
 
 void RaceMusic::prefetch_next(AudioEngine& audio, Vfs& vfs) {
-    // (0.8.0 has no Vfs::prefetch: the next song is not read ahead.)
-    (void)audio, (void)vfs;
+    const std::optional<Played> p = peek_next();
+    if (!p || p->custom) return;
+    const std::string path = audio.bgm().stream_path(vfs, bgm::kRace, RacePlaylist::track_index(p->id, song_ids_));
+    if (!path.empty()) audio.prefetch_music(vfs, path);
 }
 
 bool RaceMusic::play(AudioEngine& audio, Vfs& vfs, const Played& song, float volume, bool resume) {
@@ -385,6 +387,7 @@ void RaceMusic::cues(AudioEngine& audio, Vfs& vfs, const Cues& c) {
             race_piece_ = true;
             if (a.id == bgm::kRace) play_race_song(audio, vfs, v);
             else audio.bgm().play(audio, vfs, a.id, -1, a.loop, v);
+            if (a.id != bgm::kRace) prefetch_next(audio, vfs); // (the start jingle: the run's first song is read while it plays)
             break;
         }
         case Action::Op::PlayIfDifferent: // the quick menus (the menu path, not the race's level)
