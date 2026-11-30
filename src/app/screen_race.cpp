@@ -106,6 +106,7 @@ RaceScreen::~RaceScreen() {
         if (ss_msaa_ > 1 && app_->gpu()) app_->gpu()->set_msaa(ss_msaa_);
     }
     if (view_) view_->release_picture_targets(); // (the race's or replay's pictures, Super Sampled PS2's size too: off the GPU now)
+    if (config_unsaved_) app_->save_config(); // (the race's song changes, kept in memory until now)
     app_->remember_race_scale();
     silence(*app_);
     music_.stop(app_->audio());
@@ -391,7 +392,6 @@ void RaceScreen::init(App& app) {
     // its start; otherwise a new song, as GT3 takes one every run (music §2.1).
     if (race::same_song_next_race(app.config().get("music", "next_race").value_or("")))
         music_.set_first_song(app.config().get("music", "race_song").value_or(""));
-    music_.prefetch_next(app.audio(), *app.vfs()); // (Switch: the run's first song, read ahead while it loads)
     rumble_on_ = menu::flow::option_value(&app.config(), "vib1") != "off";
     rumble2_on_ = menu::flow::option_value(&app.config(), "vib2") != "off";
     wheel_force_on_ = menu::flow::option_value(&app.config(), "force_feedback_1p") != "off";
