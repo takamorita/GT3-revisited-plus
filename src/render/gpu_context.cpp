@@ -195,6 +195,13 @@ bool GpuContext::init(SDL_Window* window, const GpuOptions& options) {
         fs_plain_nokill_ = make_shader(Stage::PlainNoKillFragment);
     }
     LOG_INFO("3D renderer: NO_KILL variants %s", no_kill() ? "on" : "off");
+    // GT3R_POSTFS=0 leaves the POST variant out (to compare a build with and without it; read once).
+    static const bool post_wanted = [] {
+        const char* e = SDL_getenv("GT3R_POSTFS");
+        return !(e && e[0] == '0');
+    }();
+    if (post_wanted) fs_post_ = make_shader(Stage::PostFragment);
+    LOG_INFO("3D renderer: POST variant %s", post_shader() ? "on" : "off");
     if (!vs_ || !vs_clipped_ || !fs_ || !fs_plain_ || !fs_filter_ || !fs_resample_ || !fs_fx_ || !fs_no_color_)
         return false;
     vs_copy_ = make_shader(Stage::CopyVertex);
@@ -251,6 +258,7 @@ GpuContext::~GpuContext() {
         if (fs_no_color_) SDL_ReleaseGPUShader(device_, fs_no_color_);
         if (fs_nokill_) SDL_ReleaseGPUShader(device_, fs_nokill_);
         if (fs_plain_nokill_) SDL_ReleaseGPUShader(device_, fs_plain_nokill_);
+        if (fs_post_) SDL_ReleaseGPUShader(device_, fs_post_);
     }
     if (renderer_) SDL_DestroyRenderer(renderer_); // releases the window claim
     if (device_) SDL_DestroyGPUDevice(device_);
@@ -265,6 +273,15 @@ SDL_GPUShader* GpuContext::make_shader(Stage stage) {
                                        GT3R_SHADER_CODE(model_frag_copy),  GT3R_SHADER_CODE(no_color_frag),
                                        GT3R_SHADER_CODE(model_frag_half)};
     if (stage == Stage::NoColorFragment) return create_shader(kCode[size_t(stage)], false, 0, 0);
+    if (stage == Stage::PostFragment) {
+#if GT3R_DEKO
+        ShaderCode code{};
+        code.dksh = shaders::model_frag_post_dksh, code.dksh_size = sizeof(shaders::model_frag_post_dksh);
+        return create_shader(code, false, 3, 1);
+#else
+        return nullptr;
+#endif
+    }
     if (stage == Stage::NoKillFragment || stage == Stage::PlainNoKillFragment) {
 #if GT3R_DEKO
         // (Only the Switch's deko3d build has these so far: the other backends' are not generated yet.)
@@ -579,6 +596,14 @@ std::vector<PipelineKey> warm_keys() {
         k.no_kill = true;
         keys.push_back(k);
     }
+    // The post passes' keys with model.frag's POST variant (View3D::encode_post: opaque or blended, in the one-sample
+    // picture or the main target; warm_pipelines leaves them out where the variant does not exist).
+    for (bool one_sample : {true, false})
+        for (BlendMode b : {BlendMode::Opaque, BlendMode::Alpha}) {
+            PipelineKey k;
+            k.blend = b, k.cull = CullMode::None, k.depth_write = false, k.single = one_sample, k.post = true;
+            keys.push_back(k);
+        }
     return keys;
 }
 
@@ -617,6 +642,7 @@ void GpuContext::warm_pipelines() {
             if (warm_stop_) return;
             if (k.spin_copy && !spin_copies()) continue;
             if (k.no_kill && !no_kill()) continue;
+            if (k.post && !post_shader()) continue;
             made += build_pipeline(k);
         }
         LOG_INFO("3D pipelines warmed: %d in %.0f ms", made, double(SDL_GetTicksNS() - t0) / 1e6);
@@ -793,6 +819,7 @@ SDL_GPUGraphicsPipeline* GpuContext::create_pipeline(const PipelineKey& key) {
                            : key.half_samples ? fs_half_
                            : key.fx        ? fs_fx_
                            : key.gs_filter ? fs_filter_
+                           : key.post && fs_post_ ? fs_post_
                            : key.plain     ? (key.no_kill && fs_plain_nokill_ ? fs_plain_nokill_ : fs_plain_)
                            : key.no_kill && fs_nokill_ ? fs_nokill_
                                                        : fs_;
