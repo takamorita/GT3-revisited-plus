@@ -1131,6 +1131,7 @@ View3D::ScreenUpload View3D::upload_screen(SDL_GPUCommandBuffer* cmd, const Draw
 bool View3D::upload_clipped(SDL_GPUCommandBuffer* cmd, const Mat4& view, const Mat4& proj, const Vec3& eye,
                             const std::vector<DrawItem>& items, const DrawOptions& opt) {
     clipped_.clear();
+    unclipped_.clear();
     const Mat4 view_proj = proj * view;
     float planes[6][4];
     frustum_planes(view_proj, planes);
@@ -1150,8 +1151,11 @@ bool View3D::upload_clipped(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
             const GpuModel::MeshInfo& mesh = meshes[mi];
             if (lod >= 0 && mesh.lod != lod) return;
             const Placed m = place(item, mesh, eye);
-            if (culled(item, m, opt, planes, view) || inside_guard_band(view_proj, m.center, m.radius, near_w, far_w))
+            if (culled(item, m, opt, planes, view)) return;
+            if (inside_guard_band(view_proj, m.center, m.radius, near_w, far_w)) {
+                for (const scene::Primitive& p : mesh.primitives) unclipped_.emplace_back(&item, &p);
                 return;
+            }
             // The mesh's vertices in clip space, and whether GT3's VU clips them: with a margin, so
             // every vertex model.vert finds outside is (a triangle the static draw leaves out is
             // always here; the clipped draw drops what the GPU keeps itself).
@@ -1180,16 +1184,24 @@ bool View3D::upload_clipped(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
                     const GpuModel::MeshInfo::Sphere& ps = mesh.primitive_spheres[pi];
                     const Vec3 c = m.world.transform_point(ps.center);
                     const float r = ps.radius * m.scale;
-                    if (inside_guard_band(view_proj, c, r, near_w, far_w)) continue;
+                    if (inside_guard_band(view_proj, c, r, near_w, far_w)) {
+                        unclipped_.emplace_back(&item, &p);
+                        continue;
+                    }
                     if (far_w > 0 && eye_depth(view, c) - r > far_w) continue;
                 }
                 const u32 tri_first = u32(tris.size());
                 const size_t base = size_t(mesh.index_offset) + p.first_index;
+                bool all_inside = base + p.index_count <= g->indices.size(); // (every triangle is looked at)
                 for (u32 t = 0; t + 2 < p.index_count && base + t + 2 < g->indices.size(); t += 3) {
                     const u32* abc = &g->indices[base + t];
-                    if (abc[0] >= clip.size() || abc[1] >= clip.size() || abc[2] >= clip.size()) continue;
+                    if (abc[0] >= clip.size() || abc[1] >= clip.size() || abc[2] >= clip.size()) {
+                        all_inside = false;
+                        continue;
+                    }
                     vertex(abc[0]), vertex(abc[1]), vertex(abc[2]);
                     if (!outside[abc[0]] && !outside[abc[1]] && !outside[abc[2]]) continue;
+                    all_inside = false;
                     // GT3's strip order: a strip's vertices follow each other (gtm1), so the
                     // indices ascending; the stored order is a rotation of it (even) or not.
                     u32 s[3] = {abc[0], abc[1], abc[2]};
@@ -1221,9 +1233,11 @@ bool View3D::upload_clipped(SDL_GPUCommandBuffer* cmd, const Mat4& view, const M
                     }
                 }
                 if (tris.size() > tri_first) clipped_[{&item, &mesh, pi}] = {tri_first, u32(tris.size()) - tri_first};
+                if (all_inside) unclipped_.emplace_back(&item, &p);
             }
         });
     }
+    std::sort(unclipped_.begin(), unclipped_.end());
     return tris.empty() || clip_.upload(ctx_.device(), cmd, corners.data(), u32(corners.size() * sizeof(ClipVertex)),
                                         tris.data(), u32(tris.size() * sizeof(u32)));
 }
@@ -1779,6 +1793,10 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         Mat4 world;
         float dist;
         int copies = 0, cells = 0; // a DrawItem::spin_turn item's turned copies (instances)
+        // Wholly nearer than half of GT3's far plane (or there is none): model.vert's cut there, made
+        // per fragment, takes nothing of it (the half: a pixel centre next to a triangle's edge has a
+        // depth extrapolated past its vertices').
+        bool before_far = false;
     };
     std::vector<Visible> vis;
     stats_ = {};
@@ -1804,7 +1822,9 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             }
             ++stats_.meshes_drawn;
             if (item.spin_turn == 0 || !ctx_.spin_copies()) {
-                vis.push_back({&item, &mesh, m.world, m.dist});
+                const float far = item_far(item, opt);
+                const bool before_far = far <= 0 || eye_depth(view, m.center) + m.radius < 0.5f * far;
+                vis.push_back({&item, &mesh, m.world, m.dist, 0, 0, before_far});
                 return;
             }
             // A spinning modelled rim: copies turned about the item's x axis, as many as its size on
@@ -1934,6 +1954,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
     // Per-vertex lighting off until a primitive needs it (slot 1 of the vertex uniforms).
     push_lighting(VertexLighting{});
     bool vl_on = false;
+    const bool no_kill_on = ctx_.no_kill();
     const bool spin_mask = which == Items::SpinMask;
     auto draw_prim = [&](const Visible& v, const scene::Primitive& p, int half = 0) {
         if (v.item->hide_glass && (p.flags & scene::kGlass)) return;
@@ -1986,7 +2007,6 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             key = PipelineKey{};
             key.cull = cull, key.depth_write = false, key.spin_copy = key.spin_mask = true;
         }
-        if (!bind(key)) return;
         use_mesh(v, false);
         const GpuModel* model = v.item->model;
         SDL_GPUTextureSamplerBinding sb{ctx_.white_texture(), ctx_.sampler(false, false)};
@@ -2197,6 +2217,20 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
             push_lighting(vl);
             vl_on = vertex_lit || vertex_env || color_2x;
         }
+        // Nothing of this draw is discarded: no alpha test (model.frag: params.x, output_mode.w), no
+        // fade (wheel_blur.z), and model.vert drops nothing of it, neither a triangle at GT3's guard
+        // band (upload_clipped's unclipped_) nor a fragment past its far plane. It draws with the
+        // shader that cannot discard (PipelineKey::no_kill). Not the draws of the pictures composited
+        // over the 2D frame (transmission) nor the coplanar overlays (depth_bias): kept on the
+        // shaders they always had.
+        if (no_kill_on && !key.spin_copy && !key.fx && !key.gs_filter && !key.transmission && !key.depth_bias &&
+            fu.params[0] < 0 && fu.output[3] < 0.5f && fu.wheel_blur[2] == 0.0f) {
+            key.no_kill = guard ? std::binary_search(unclipped_.begin(), unclipped_.end(),
+                                                     std::pair<const DrawItem*, const scene::Primitive*>(v.item, &p))
+                                : v.before_far;
+        }
+        // (The pipeline is bound here, once the uniforms that decide the variant are known.)
+        if (!bind(key)) return;
         push_fragment(fu);
         const u32 first = v.mesh->index_offset + p.first_index;
         const u32 instances = u32(std::max(v.copies, 1));
@@ -2215,6 +2249,7 @@ void View3D::encode(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Ma
         if (it == clipped_.end() || it->second.count == 0) return;
         PipelineKey clip_key = key;
         clip_key.clipped = true;
+        clip_key.no_kill = false; // (model.vert's CLIPPED variant drops the pieces the static draw keeps)
         if (!bind(clip_key)) return;
         flush();
         SDL_GPUBufferBinding vb{clip_.vb, 0};

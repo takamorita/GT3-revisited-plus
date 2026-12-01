@@ -549,6 +549,10 @@ private:
         u32 first = 0, count = 0;
     };
     std::map<std::tuple<const DrawItem*, const GpuModel::MeshInfo*, size_t>, ClipRange> clipped_;
+    // The guard-band items' primitives none of whose vertices lies beyond the guard band this draw
+    // (upload_clipped, sorted): model.vert drops none of their triangles, so nothing of them is
+    // discarded for that (PipelineKey::no_kill).
+    std::vector<std::pair<const DrawItem*, const scene::Primitive*>> unclipped_;
     bool guard_on_ = false; // this draw's guard-band items are clipped (encode)
     // A vertex and an index buffer refilled every draw, through one transfer buffer (each grown to
     // twice its size when too small).
