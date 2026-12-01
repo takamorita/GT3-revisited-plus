@@ -22,7 +22,8 @@ import sys
 # Only this build has these so far (GpuContext::make_shader): model.frag without discard, the general and the PLAIN
 # one (PipelineKey::no_kill: the GPU tests the depth before shading).
 DEKO_ONLY = [("model_frag_nokill", "model.frag", ["NO_KILL"], []),
-             ("model_frag_plain_nokill", "model.frag", ["PLAIN", "NO_KILL"], [])]
+             ("model_frag_plain_nokill", "model.frag", ["PLAIN", "NO_KILL"], []),
+             ("model_frag_post", "model.frag", ["POST"], [])]
 
 
 def shader_list(shader_dir):

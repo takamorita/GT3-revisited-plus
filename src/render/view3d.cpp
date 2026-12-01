@@ -1056,6 +1056,12 @@ void View3D::encode_post(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, SDL
     key.cull = CullMode::None;
     key.depth_write = false;
     key.single = single;
+    // model.frag's POST variant (GT3R_POSTFS=0: the general shader; read once): the same grade, without the rest.
+    static const bool post_wanted = [] {
+        const char* e = SDL_getenv("GT3R_POSTFS");
+        return !(e && e[0] == '0');
+    }();
+    if (post_wanted && ctx_.post_shader() && !key.fx) key.post = true;
     SDL_GPUGraphicsPipeline* p = ctx_.pipeline(key);
     if (!p) return;
     SDL_BindGPUGraphicsPipeline(pass, p);
