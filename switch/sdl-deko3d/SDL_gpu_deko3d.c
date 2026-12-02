@@ -61,10 +61,27 @@
 #define DK3D_CMD_CHUNK_SIZE          (64u * 1024u)
 #define DK3D_TRANSIENT_CHUNK_SIZE    (256u * 1024u)
 #define DK3D_SWAPCHAIN_IMAGES        3
+// The default NWindow is 1280x720 (handheld and docked alike unless resized): swapchain images of that size.
+#define DK3D_SCREEN_WIDTH            1280
+#define DK3D_SCREEN_HEIGHT           720
 // Submitted command buffers the GPU may still be working on (backpressure). A race frame submits several (its
 // uploads, the scene, the mirror, the 2D frame): at 8 a frame with tyre smoke (two more uploads) waited up to 10 ms
 // for the GPU every few frames. 16 is two frames and more; load-time bursts (hundreds) still wait.
 #define DK3D_MAX_IN_FLIGHT           16
+#define DK3D_STAT_PASSES             48 /* DK3D_STATS: render passes timed in a command buffer, and numbered in a frame */
+// DK3D_STATS: spans timed outside the render pass's own begin/end stamps (debug groups, copy passes, blits): two
+// timestamps (32 bytes) each, up to DK3D_STAT_SPANS in a command buffer (the rest are counted as dropped).
+#define DK3D_STAT_SPANS              1024
+#define DK3D_STAT_GROUPS             64   // kinds of debug group (name, target size, samples); more go to "other"
+#define DK3D_STAT_NAME               32
+enum { DK3D_SPAN_GROUP, DK3D_SPAN_COPY, DK3D_SPAN_BLIT };
+typedef struct DK3D_StatSpan
+{
+    Uint8 kind;
+    Uint32 w, h, samples;
+    Uint32 draws, ops; // draw calls / transfer commands recorded inside the span
+    char name[DK3D_STAT_NAME];
+} DK3D_StatSpan;
 #define DK3D_COPIES_PER_KICKOFF      128 // transfers recorded before a command buffer sends its first part (see EndCopyPass)
 
 static Uint32 DK3D_AlignUp(Uint32 v, Uint32 a)
@@ -432,6 +449,20 @@ typedef struct DK3D_CommandBuffer
     // DK3D_STATS: two GPU timestamp reports (16 bytes each: value, timestamp) at the start and the end of its work.
     Uint8 *stamps;
     DkGpuAddr stamps_gpu;
+    // ... and per render pass: begin and end timestamps (32 bytes a pass), what each pass is, and its draw calls.
+    Uint8 *pass_stamps;
+    DkGpuAddr pass_stamps_gpu;
+    Uint32 pass_count, pass_draws;
+    bool pass_open;
+    struct { Uint32 ord, w, h, samples, draws; } pass_info[DK3D_STAT_PASSES];
+    bool pass_mid;
+    // ... and the spans (debug groups in a render pass, copy passes, blits): their timestamps (allocated at the first
+    // span), what each is, and the transfer commands counted. At most one span is open at a time.
+    Uint8 *ev_stamps;
+    DkGpuAddr ev_gpu;
+    DK3D_StatSpan *ev_info;
+    Uint32 ev_spans, ev_ops;
+    bool ev_open;
     // The render pass's resolves (store op RESOLVE / RESOLVE_AND_STORE), done at its end.
     struct {
         DK3D_Texture *src, *dst;
@@ -510,6 +541,32 @@ struct DK3D_Renderer
     // queued for the display): the longest, and the longest gap without it (the application's own work).
     Uint64 stats_acquire_ns, stats_acquire_max_ns, stats_work_max_ns;
     Uint32 stats_waits;
+    // ... and each render pass of a frame (numbered in the order they are recorded): its GPU time, how many frames it
+    // was in, its target's size and samples, its draw calls.
+    Uint32 stats_pass_ord;
+    Uint64 pass_ns[DK3D_STAT_PASSES];
+    Uint32 pass_n[DK3D_STAT_PASSES], pass_w[DK3D_STAT_PASSES], pass_h[DK3D_STAT_PASSES], pass_s[DK3D_STAT_PASSES];
+    Uint64 pass_draws[DK3D_STAT_PASSES], pass_res_ns[DK3D_STAT_PASSES];
+    // ... and the spans of the window: debug groups by kind (the last entry is "other"), copy passes, blits, and the
+    // spans that could not be timed (no room for their timestamps).
+    struct { char name[DK3D_STAT_NAME]; Uint32 w, h, samples; Uint64 ns, draws, spans; } groups[DK3D_STAT_GROUPS + 1];
+    Uint32 group_count;
+    bool group_overflow_logged;
+    Uint64 copy_ns, copy_n, copy_ops, blit_ns, blit_n, span_dropped;
+
+    // Direct rendering (DK3D_DIRECT=0 turns it off): SDL's 2D renderer draws into its own backbuffer and blits it into
+    // the swapchain image every frame. When the frame's first use of that backbuffer overwrites all of it (a render
+    // pass that clears or discards), the frame draws into the swapchain image itself (acquired at that point) and the
+    // final blit is skipped. The backbuffer's real storage then lags behind: it is copied back from the picture shown
+    // last (a refill) before anything that needs its content.
+    DK3D_Texture *backbuffer;  // the texture the present blit reads (learnt from DK3D_Blit), NULL until seen
+    bool direct_checked, direct_enabled;
+    bool bb_decided;           // this frame's first use of the backbuffer has been seen
+    bool bb_direct;            // ... and it draws into swapchain image bb_slot (acquired, not yet presented)
+    int bb_slot;
+    bool bb_stale;             // the real backbuffer is older than the picture shown last (bb_last_slot's)
+    int bb_last_slot;
+    Uint32 direct_frames, classic_frames, refills;
 };
 
 static void DK3D_DebugCallback(void *userData, const char *context, DkResult result, const char *message)
@@ -1238,8 +1295,18 @@ static SDL_GPUTransferBuffer *DK3D_CreateTransferBuffer(SDL_GPURenderer *driverD
 static void DK3D_SetBufferName(SDL_GPURenderer *driverData, SDL_GPUBuffer *buffer, const char *text) { (void)driverData; (void)buffer; (void)text; }
 static void DK3D_SetTextureName(SDL_GPURenderer *driverData, SDL_GPUTexture *texture, const char *text) { (void)driverData; (void)texture; (void)text; }
 static void DK3D_InsertDebugLabel(SDL_GPUCommandBuffer *commandBuffer, const char *text) { (void)commandBuffer; (void)text; }
-static void DK3D_PushDebugGroup(SDL_GPUCommandBuffer *commandBuffer, const char *name) { (void)commandBuffer; (void)name; }
-static void DK3D_PopDebugGroup(SDL_GPUCommandBuffer *commandBuffer) { (void)commandBuffer; }
+// DK3D_STATS only: a group is a timed span (GPU timestamps) until the next group starts, it is popped, or its render
+// pass ends. Without DK3D_STATS (cb->stamps NULL) both do nothing.
+static void DK3D_SpanOpen(struct DK3D_CommandBuffer *cb, Uint8 kind, const char *name);
+static void DK3D_SpanClose(struct DK3D_CommandBuffer *cb);
+static void DK3D_PushDebugGroup(SDL_GPUCommandBuffer *commandBuffer, const char *name)
+{
+    DK3D_SpanOpen((struct DK3D_CommandBuffer *)commandBuffer, DK3D_SPAN_GROUP, name);
+}
+static void DK3D_PopDebugGroup(SDL_GPUCommandBuffer *commandBuffer)
+{
+    DK3D_SpanClose((struct DK3D_CommandBuffer *)commandBuffer);
+}
 
 static void DK3D_DestroyNow(DK3D_Renderer *r, int kind, void *object)
 {
@@ -1311,6 +1378,11 @@ static void DK3D_DeferLocked(SDL_GPURenderer *driverData, int kind, void *object
 
 static void DK3D_ReleaseTexture(SDL_GPURenderer *driverData, SDL_GPUTexture *texture)
 {
+    DK3D_Renderer *r = (DK3D_Renderer *)driverData;
+    if (texture == (SDL_GPUTexture *)r->backbuffer) {
+        r->backbuffer = NULL;
+        r->bb_stale = false;
+    }
     if (!((DK3D_Texture *)texture)->swapchain) {
         DK3D_DeferLocked(driverData, DK3D_DEFER_TEXTURE, texture);
     }
@@ -1387,6 +1459,62 @@ static Uint8 *DK3D_Transient(DK3D_CommandBuffer *cb, Uint32 size, DkGpuAddr *gpu
     return cpu;
 }
 
+// DK3D_STATS: starts a timed span (a timestamp now; another at DK3D_SpanClose). An open span is closed first (groups
+// do not nest). A span that finds no room for its two timestamps is counted as dropped, never half recorded.
+static void DK3D_SpanOpen(DK3D_CommandBuffer *cb, Uint8 kind, const char *name)
+{
+    if (!cb->stamps) {
+        return;
+    }
+    if (cb->ev_open) {
+        DK3D_SpanClose(cb);
+    }
+    DK3D_Renderer *r = cb->renderer;
+    if (!cb->ev_stamps) {
+        if (!cb->ev_info) {
+            cb->ev_info = (DK3D_StatSpan *)SDL_malloc(DK3D_STAT_SPANS * sizeof(DK3D_StatSpan));
+        }
+        if (cb->ev_info) {
+            cb->ev_stamps = DK3D_Transient(cb, DK3D_STAT_SPANS * 32, &cb->ev_gpu);
+        }
+        if (!cb->ev_stamps) {
+            r->span_dropped += 1;
+            return;
+        }
+        SDL_memset(cb->ev_stamps, 0, DK3D_STAT_SPANS * 32);
+        cb->ev_spans = 0;
+    }
+    if (cb->ev_spans >= DK3D_STAT_SPANS) {
+        r->span_dropped += 1;
+        return;
+    }
+    DK3D_StatSpan *s = &cb->ev_info[cb->ev_spans];
+    SDL_zerop(s);
+    s->kind = kind;
+    if (name) {
+        SDL_strlcpy(s->name, name, sizeof(s->name));
+    }
+    if (kind == DK3D_SPAN_GROUP && cb->pass_open) {
+        s->w = cb->pass_info[cb->pass_count].w, s->h = cb->pass_info[cb->pass_count].h;
+        s->samples = cb->pass_info[cb->pass_count].samples;
+    }
+    s->draws = cb->pass_draws, s->ops = cb->ev_ops; // (the values at the start; the difference is kept at the end)
+    dkCmdBufReportCounter(cb->cmdbuf, DkCounter_Timestamp, cb->ev_gpu + cb->ev_spans * 32);
+    cb->ev_spans += 1;
+    cb->ev_open = true;
+}
+
+static void DK3D_SpanClose(DK3D_CommandBuffer *cb)
+{
+    if (!cb->ev_open) {
+        return;
+    }
+    DK3D_StatSpan *s = &cb->ev_info[cb->ev_spans - 1];
+    dkCmdBufReportCounter(cb->cmdbuf, DkCounter_Timestamp, cb->ev_gpu + (cb->ev_spans - 1) * 32 + 16);
+    s->draws = cb->pass_draws - s->draws, s->ops = cb->ev_ops - s->ops;
+    cb->ev_open = false;
+}
+
 // The time the application waited inside the driver for the GPU (microseconds, since the last
 // SDL_DK3D_TakeGpuWaitNs): what an application's dynamic resolution needs to see the GPU falling behind, as the
 // waits happen here (a submission past DK3D_MAX_IN_FLIGHT, a fence) and not in presenting.
@@ -1449,6 +1577,67 @@ static void DK3D_RecycleCommandBuffer(DK3D_Renderer *r, DK3D_CommandBuffer *cb)
         }
         cb->stamps = NULL;
     }
+    if (cb->pass_stamps) {
+        for (Uint32 i = 0; i < cb->pass_count; i += 1) {
+            Uint64 t0, t1, tm;
+            SDL_memcpy(&t0, cb->pass_stamps + i * 48 + 8, 8);
+            SDL_memcpy(&t1, cb->pass_stamps + i * 48 + 24, 8);
+            SDL_memcpy(&tm, cb->pass_stamps + i * 48 + 40, 8);
+            const Uint32 o = cb->pass_info[i].ord;
+            if (t0 && t1 > t0 && o < DK3D_STAT_PASSES) {
+                r->pass_ns[o] += dkTimestampToNs(t1) - dkTimestampToNs(t0);
+                r->pass_n[o] += 1;
+                r->pass_w[o] = cb->pass_info[i].w, r->pass_h[o] = cb->pass_info[i].h, r->pass_s[o] = cb->pass_info[i].samples;
+                r->pass_draws[o] += cb->pass_info[i].draws;
+                if (tm && tm > t0 && tm < t1) {
+                    r->pass_res_ns[o] += dkTimestampToNs(t1) - dkTimestampToNs(tm);
+                }
+            }
+        }
+        cb->pass_stamps = NULL;
+        cb->pass_count = 0;
+    }
+    if (cb->ev_stamps) {
+        for (Uint32 i = 0; i < cb->ev_spans; i += 1) {
+            Uint64 t0, t1;
+            SDL_memcpy(&t0, cb->ev_stamps + i * 32 + 8, 8);
+            SDL_memcpy(&t1, cb->ev_stamps + i * 32 + 24, 8);
+            const DK3D_StatSpan *s = &cb->ev_info[i];
+            if (!t0 || t1 <= t0) {
+                continue; // (never closed, or not run)
+            }
+            const Uint64 d = dkTimestampToNs(t1) - dkTimestampToNs(t0);
+            if (s->kind == DK3D_SPAN_COPY) {
+                r->copy_ns += d, r->copy_n += 1, r->copy_ops += s->ops;
+            } else if (s->kind == DK3D_SPAN_BLIT) {
+                r->blit_ns += d, r->blit_n += 1;
+            } else {
+                Uint32 g = 0;
+                while (g < r->group_count && !(r->groups[g].w == s->w && r->groups[g].h == s->h && r->groups[g].samples == s->samples &&
+                                              SDL_strcmp(r->groups[g].name, s->name) == 0)) {
+                    g += 1;
+                }
+                if (g == r->group_count) {
+                    if (r->group_count < DK3D_STAT_GROUPS) {
+                        r->group_count += 1;
+                        SDL_strlcpy(r->groups[g].name, s->name, sizeof(r->groups[g].name));
+                        r->groups[g].w = s->w, r->groups[g].h = s->h, r->groups[g].samples = s->samples;
+                    } else {
+                        g = DK3D_STAT_GROUPS; // "other"
+                        SDL_strlcpy(r->groups[g].name, "other", sizeof(r->groups[g].name));
+                        if (!r->group_overflow_logged) {
+                            r->group_overflow_logged = true;
+                            SDL_Log("dk3d group: more than %d kinds in a window: the rest is summed as other", DK3D_STAT_GROUPS);
+                        }
+                    }
+                }
+                r->groups[g].ns += d, r->groups[g].draws += s->draws, r->groups[g].spans += 1;
+            }
+        }
+        cb->ev_stamps = NULL;
+        cb->ev_spans = 0;
+        cb->ev_open = false;
+    }
     for (Uint32 i = 0; i < cb->transient_count; i += 1) {
         DK3D_PoolFree(&r->upload_pool, &cb->transient[i]);
     }
@@ -1510,6 +1699,7 @@ static SDL_GPUCommandBuffer *DK3D_AcquireCommandBuffer(SDL_GPURenderer *driverDa
     dkCmdBufBindSamplerDescriptorSet(cb->cmdbuf, r->descriptors->gpu + DK3D_SamplerDescriptorOffset(0), DK3D_MAX_SAMPLER_DESCRIPTORS);
     dkCmdBufBarrier(cb->cmdbuf, DkBarrier_None, DkInvalidateFlags_Descriptors);
     cb->stamps = NULL;
+    cb->ev_stamps = NULL, cb->ev_spans = 0, cb->ev_ops = 0, cb->ev_open = false;
     if (r->stats) {
         DkGpuAddr gpu;
         cb->stamps = DK3D_Transient(cb, 32, &gpu);
@@ -1518,6 +1708,12 @@ static SDL_GPUCommandBuffer *DK3D_AcquireCommandBuffer(SDL_GPURenderer *driverDa
             dkCmdBufReportCounter(cb->cmdbuf, DkCounter_Timestamp, gpu);
             cb->stamps_gpu = gpu;
         }
+        cb->pass_stamps = DK3D_Transient(cb, DK3D_STAT_PASSES * 48, &cb->pass_stamps_gpu);
+        if (cb->pass_stamps) {
+            SDL_memset(cb->pass_stamps, 0, DK3D_STAT_PASSES * 48);
+        }
+        cb->pass_count = 0;
+        cb->pass_open = false;
     }
     return (SDL_GPUCommandBuffer *)cb;
 }
@@ -1533,6 +1729,73 @@ static void DK3D_ImageViewFor(DK3D_Texture *t, Uint32 level, Uint32 layer, DkIma
         view->layerOffset = (uint16_t)layer;
         view->layerCount = 1;
     }
+}
+
+// --- Direct rendering (see DK3D_Renderer::backbuffer) ----------------------------------------------------
+
+// dkQueueAcquireImage: the queue waits for the image before anything submitted after this.
+static bool DK3D_AcquireSlot(DK3D_Renderer *r, DK3D_Window *w, int *slot)
+{
+    SDL_LockMutex(r->lock); // the queue is shared with other threads' submissions
+    const Uint64 a0 = SDL_GetTicksNS();
+    *slot = dkQueueAcquireImage(r->queue, w->swapchain);
+    const Uint64 acquired = SDL_GetTicksNS() - a0;
+    r->stats_acquire_ns += acquired;
+    r->stats_acquire_max_ns = SDL_max(r->stats_acquire_max_ns, acquired);
+    SDL_UnlockMutex(r->lock);
+    return *slot >= 0 && *slot < DK3D_SWAPCHAIN_IMAGES;
+}
+
+// The picture shown last (the swapchain image it went to) into the real backbuffer.
+static void DK3D_RefillBackbuffer(DK3D_CommandBuffer *cb)
+{
+    DK3D_Renderer *r = cb->renderer;
+    DK3D_Texture *src = &r->window->textures[r->bb_last_slot];
+    DK3D_Texture *dst = r->backbuffer;
+    src->last_use = dst->last_use = cb->serial;
+    DK3D_SpanOpen(cb, DK3D_SPAN_BLIT, "blit");
+    dkCmdBufBarrier(cb->cmdbuf, DkBarrier_Full, DkInvalidateFlags_Image);
+    DkImageView sv, dv;
+    DK3D_ImageViewFor(src, 0, 0, &sv);
+    DK3D_ImageViewFor(dst, 0, 0, &dv);
+    DkImageRect rect = { 0, 0, 0, DK3D_SCREEN_WIDTH, DK3D_SCREEN_HEIGHT, 1 };
+    dkCmdBufBlitImage(cb->cmdbuf, &sv, &rect, &dv, &rect, DkBlitFlag_FilterNearest, 0);
+    dkCmdBufBarrier(cb->cmdbuf, DkBarrier_Full, DkInvalidateFlags_Image);
+    DK3D_SpanClose(cb);
+    r->bb_stale = false;
+    r->refills += 1;
+}
+
+// Every reference to a texture that may be the backbuffer goes through here and gets the texture to use. `fresh`: a
+// render pass target that is cleared or discarded (all of it is overwritten). The frame's first use decides: fresh
+// -> direct (this frame's swapchain image stands in for the backbuffer until the present); else the real backbuffer,
+// refilled first when the last frame was direct.
+static DK3D_Texture *DK3D_UseBackbuffer(DK3D_CommandBuffer *cb, DK3D_Texture *t, bool fresh)
+{
+    DK3D_Renderer *r = cb->renderer;
+    if (!t || t != r->backbuffer || !r->window) {
+        return t;
+    }
+    if (r->bb_direct) {
+        return &r->window->textures[r->bb_slot];
+    }
+    if (!r->bb_decided) {
+        r->bb_decided = true;
+        int slot;
+        if (fresh && r->direct_enabled && DK3D_AcquireSlot(r, r->window, &slot)) {
+            r->bb_direct = true;
+            r->bb_slot = slot;
+            r->direct_frames += 1;
+            return &r->window->textures[slot];
+        }
+        r->classic_frames += 1;
+        if (fresh) {
+            r->bb_stale = false; // (all of it is overwritten)
+        } else if (r->bb_stale) {
+            DK3D_RefillBackbuffer(cb);
+        }
+    }
+    return t;
 }
 
 static void DK3D_SetViewportInternal(DK3D_CommandBuffer *cb, float x, float y, float w, float h, float mn, float mx)
@@ -1552,6 +1815,19 @@ static void DK3D_BeginRenderPass(SDL_GPUCommandBuffer *commandBuffer, const SDL_
     const DkImageView *color_ptrs[MAX_COLOR_TARGET_BINDINGS];
     DkImageView depth_view;
     Uint32 w = 0, h = 0;
+
+    // The backbuffer of SDL's 2D renderer may be this frame's swapchain image (DK3D_UseBackbuffer): the targets go
+    // through a copy with it in its place. A target that starts with LOAD needs the content (a refill first).
+    SDL_GPUColorTargetInfo targets[MAX_COLOR_TARGET_BINDINGS];
+    if (numColorTargets > MAX_COLOR_TARGET_BINDINGS) {
+        numColorTargets = MAX_COLOR_TARGET_BINDINGS;
+    }
+    SDL_memcpy(targets, colorTargetInfos, numColorTargets * sizeof(targets[0]));
+    for (Uint32 i = 0; i < numColorTargets; i += 1) {
+        targets[i].texture = (SDL_GPUTexture *)DK3D_UseBackbuffer(cb, (DK3D_Texture *)targets[i].texture, targets[i].load_op != SDL_GPU_LOADOP_LOAD);
+        targets[i].resolve_texture = (SDL_GPUTexture *)DK3D_UseBackbuffer(cb, (DK3D_Texture *)targets[i].resolve_texture, false);
+    }
+    colorTargetInfos = targets;
 
     // Earlier passes and copies may have written what this pass samples.
     dkCmdBufBarrier(cb->cmdbuf, DkBarrier_Fragments, DkInvalidateFlags_Image | DkInvalidateFlags_L2Cache);
@@ -1603,6 +1879,14 @@ static void DK3D_BeginRenderPass(SDL_GPUCommandBuffer *commandBuffer, const SDL_
         }
     }
     dkCmdBufBindRenderTargets(cb->cmdbuf, color_ptrs, numColorTargets, depth_ptr);
+    if (cb->pass_stamps && cb->pass_count < DK3D_STAT_PASSES) {
+        dkCmdBufReportCounter(cb->cmdbuf, DkCounter_Timestamp, cb->pass_stamps_gpu + cb->pass_count * 48);
+        cb->pass_info[cb->pass_count].ord = cb->renderer->stats_pass_ord++;
+        cb->pass_info[cb->pass_count].w = w, cb->pass_info[cb->pass_count].h = h;
+        cb->pass_info[cb->pass_count].samples = numColorTargets ? 1u << (Uint32)((DK3D_Texture *)colorTargetInfos[0].texture)->common.info.sample_count : 1u;
+        cb->pass_info[cb->pass_count].draws = 0;
+        cb->pass_open = true;
+    }
     DK3D_SetViewportInternal(cb, 0.0f, 0.0f, (float)w, (float)h, 0.0f, 1.0f);
     DkScissor sc = { 0, 0, w, h };
     dkCmdBufSetScissors(cb->cmdbuf, 0, &sc, 1);
@@ -1726,6 +2010,10 @@ static void DK3D_BindSamplers(DK3D_CommandBuffer *cb, DkStage stage, Uint32 firs
     for (Uint32 i = 0; i < numBindings; i += 1) { // (SDL: first_slot + num_bindings <= MAX_TEXTURE_SAMPLERS_PER_STAGE)
         DK3D_Texture *t = (DK3D_Texture *)bindings[i].texture;
         DK3D_Sampler *s = (DK3D_Sampler *)bindings[i].sampler;
+        t = DK3D_UseBackbuffer(cb, t, false);
+        if (t->descriptor == UINT32_MAX && t->swapchain) { // (SDL's 2D renderer never samples its backbuffer)
+            SDL_LogError(SDL_LOG_CATEGORY_GPU, "deko3d: the direct backbuffer was bound as a sampler (no descriptor)");
+        }
         t->last_use = cb->serial;
         handles[i] = dkMakeTextureHandle(t->descriptor, s->descriptor);
     }
@@ -1778,12 +2066,14 @@ static void DK3D_PushFragmentUniformData(SDL_GPUCommandBuffer *commandBuffer, Ui
 static void DK3D_DrawIndexedPrimitives(SDL_GPUCommandBuffer *commandBuffer, Uint32 numIndices, Uint32 numInstances, Uint32 firstIndex, Sint32 vertexOffset, Uint32 firstInstance)
 {
     DK3D_CommandBuffer *cb = (DK3D_CommandBuffer *)commandBuffer;
+    cb->pass_draws += 1;
     dkCmdBufDrawIndexed(cb->cmdbuf, cb->pipeline ? cb->pipeline->primitive : DkPrimitive_Triangles, numIndices, numInstances, firstIndex, vertexOffset, firstInstance);
 }
 
 static void DK3D_DrawPrimitives(SDL_GPUCommandBuffer *commandBuffer, Uint32 numVertices, Uint32 numInstances, Uint32 firstVertex, Uint32 firstInstance)
 {
     DK3D_CommandBuffer *cb = (DK3D_CommandBuffer *)commandBuffer;
+    cb->pass_draws += 1;
     dkCmdBufDraw(cb->cmdbuf, cb->pipeline ? cb->pipeline->primitive : DkPrimitive_Triangles, numVertices, numInstances, firstVertex, firstInstance);
 }
 
@@ -1795,6 +2085,10 @@ static void DK3D_EndRenderPass(SDL_GPUCommandBuffer *commandBuffer)
 {
     DK3D_CommandBuffer *cb = (DK3D_CommandBuffer *)commandBuffer;
     cb->pipeline = NULL;
+    DK3D_SpanClose(cb); // (an open debug group ends with its pass, before the resolve)
+    if (cb->pass_open) {
+        dkCmdBufReportCounter(cb->cmdbuf, DkCounter_Timestamp, cb->pass_stamps_gpu + cb->pass_count * 48 + 32);
+    }
     if (cb->resolve_count) {
         // The multisampled pictures into their resolve textures (deko3d averages the samples with the 2D engine).
         dkCmdBufBarrier(cb->cmdbuf, DkBarrier_Fragments, DkInvalidateFlags_Image | DkInvalidateFlags_L2Cache);
@@ -1806,6 +2100,13 @@ static void DK3D_EndRenderPass(SDL_GPUCommandBuffer *commandBuffer)
         }
         dkCmdBufBarrier(cb->cmdbuf, DkBarrier_Full, DkInvalidateFlags_Image | DkInvalidateFlags_L2Cache);
         cb->resolve_count = 0;
+    }
+    if (cb->pass_open) {
+        dkCmdBufReportCounter(cb->cmdbuf, DkCounter_Timestamp, cb->pass_stamps_gpu + cb->pass_count * 48 + 16);
+        cb->pass_info[cb->pass_count].draws = cb->pass_draws;
+        cb->pass_draws = 0;
+        cb->pass_count += 1;
+        cb->pass_open = false;
     }
 }
 
@@ -1889,6 +2190,7 @@ static DK3D_TransferInstance *DK3D_UseTransfer(DK3D_CommandBuffer *cb, SDL_GPUTr
 static void DK3D_BeginCopyPass(SDL_GPUCommandBuffer *commandBuffer)
 {
     DK3D_CommandBuffer *cb = (DK3D_CommandBuffer *)commandBuffer;
+    DK3D_SpanOpen(cb, DK3D_SPAN_COPY, "copy");
     // Copies may overwrite what earlier draws read or wrote.
     dkCmdBufBarrier(cb->cmdbuf, DkBarrier_Full, 0);
 }
@@ -1897,7 +2199,8 @@ static void DK3D_UploadToTexture(SDL_GPUCommandBuffer *commandBuffer, const SDL_
 {
     DK3D_CommandBuffer *cb = (DK3D_CommandBuffer *)commandBuffer;
     cb->copies += 1;
-    DK3D_Texture *t = (DK3D_Texture *)destination->texture;
+    cb->ev_ops += 1;
+    DK3D_Texture *t = DK3D_UseBackbuffer(cb, (DK3D_Texture *)destination->texture, false);
     if (cycle) {
         DK3D_CycleTexture(cb, t);
     }
@@ -1940,6 +2243,7 @@ static void DK3D_UploadToBuffer(SDL_GPUCommandBuffer *commandBuffer, const SDL_G
 {
     DK3D_CommandBuffer *cb = (DK3D_CommandBuffer *)commandBuffer;
     cb->copies += 1;
+    cb->ev_ops += 1;
     (void)cycle;
     DK3D_TransferInstance *inst = DK3D_UseTransfer(cb, source->transfer_buffer);
     DK3D_Buffer *b = (DK3D_Buffer *)destination->buffer;
@@ -1950,8 +2254,9 @@ static void DK3D_CopyTextureToTexture(SDL_GPUCommandBuffer *commandBuffer, const
 {
     DK3D_CommandBuffer *cb = (DK3D_CommandBuffer *)commandBuffer;
     cb->copies += 1;
-    DK3D_Texture *src = (DK3D_Texture *)source->texture;
-    DK3D_Texture *dst = (DK3D_Texture *)destination->texture;
+    cb->ev_ops += 1;
+    DK3D_Texture *src = DK3D_UseBackbuffer(cb, (DK3D_Texture *)source->texture, false);
+    DK3D_Texture *dst = DK3D_UseBackbuffer(cb, (DK3D_Texture *)destination->texture, false);
     if (cycle) {
         DK3D_CycleTexture(cb, dst);
     }
@@ -1999,7 +2304,8 @@ static void DK3D_DownloadFromTexture(SDL_GPUCommandBuffer *commandBuffer, const 
 {
     DK3D_CommandBuffer *cb = (DK3D_CommandBuffer *)commandBuffer;
     cb->copies += 1;
-    DK3D_Texture *t = (DK3D_Texture *)source->texture;
+    cb->ev_ops += 1;
+    DK3D_Texture *t = DK3D_UseBackbuffer(cb, (DK3D_Texture *)source->texture, false);
     t->last_use = cb->serial;
     DK3D_TransferInstance *inst = DK3D_UseTransfer(cb, destination->transfer_buffer);
     const Uint32 bpp = SDL_GPUTextureFormatTexelBlockSize(t->common.info.format);
@@ -2019,6 +2325,7 @@ static void DK3D_EndCopyPass(SDL_GPUCommandBuffer *commandBuffer)
     DK3D_CommandBuffer *cb = (DK3D_CommandBuffer *)commandBuffer;
     // What was copied is read next by draws (vertices, indices, textures) or by the CPU.
     dkCmdBufBarrier(cb->cmdbuf, DkBarrier_Full, DkInvalidateFlags_Image | DkInvalidateFlags_Shader | DkInvalidateFlags_L2Cache);
+    DK3D_SpanClose(cb);
     if (cb->copies >= DK3D_COPIES_PER_KICKOFF) {
         // Each transfer switches GPU engines, which adds GPFIFO entries; ~500 transfers in one command list
         // exceed what one kickoff takes ("gpu channel kickoff failed", measured on hardware with GT3's Arcade menu:
@@ -2053,12 +2360,37 @@ static void DK3D_BlitDraw(SDL_GPUCommandBuffer *commandBuffer, const SDL_GPUBlit
 static void DK3D_Blit(SDL_GPUCommandBuffer *commandBuffer, const SDL_GPUBlitInfo *info)
 {
     DK3D_CommandBuffer *cb = (DK3D_CommandBuffer *)commandBuffer;
+    DK3D_Renderer *r = cb->renderer;
     DK3D_Texture *src = (DK3D_Texture *)info->source.texture;
     DK3D_Texture *dst = (DK3D_Texture *)info->destination.texture;
+    // The 2D renderer's present: its backbuffer (the whole of one texture) into the whole of a swapchain image.
+    if (dst->swapchain && !src->swapchain && src != r->backbuffer &&
+        src->common.info.type == SDL_GPU_TEXTURETYPE_2D && src->common.info.format == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM &&
+        (src->common.info.usage & SDL_GPU_TEXTUREUSAGE_COLOR_TARGET) && src->common.info.sample_count == SDL_GPU_SAMPLECOUNT_1 &&
+        src->common.info.num_levels == 1 && src->common.info.width == DK3D_SCREEN_WIDTH && src->common.info.height == DK3D_SCREEN_HEIGHT &&
+        info->source.mip_level == 0 && info->source.layer_or_depth_plane == 0 && info->source.x == 0 && info->source.y == 0 &&
+        info->source.w == DK3D_SCREEN_WIDTH && info->source.h == DK3D_SCREEN_HEIGHT &&
+        info->destination.mip_level == 0 && info->destination.layer_or_depth_plane == 0 && info->destination.x == 0 && info->destination.y == 0 &&
+        info->destination.w == DK3D_SCREEN_WIDTH && info->destination.h == DK3D_SCREEN_HEIGHT && info->flip_mode == SDL_FLIP_NONE) {
+        if (!r->direct_checked) {
+            r->direct_checked = true;
+            const char *v = SDL_getenv("DK3D_DIRECT");
+            r->direct_enabled = !(v && SDL_strcmp(v, "0") == 0);
+        }
+        r->backbuffer = src;
+        r->bb_stale = false;
+    }
+    src = DK3D_UseBackbuffer(cb, src, false);
+    dst = DK3D_UseBackbuffer(cb, dst, false);
+    if (src == dst && src->swapchain && info->source.x == info->destination.x && info->source.y == info->destination.y &&
+        info->source.w == info->destination.w && info->source.h == info->destination.h) {
+        return; // (the backbuffer was drawn into this swapchain image: nothing to copy)
+    }
     if (info->cycle && info->load_op != SDL_GPU_LOADOP_LOAD) {
         DK3D_CycleTexture(cb, dst);
     }
     src->last_use = dst->last_use = cb->serial;
+    DK3D_SpanOpen(cb, DK3D_SPAN_BLIT, "blit");
     dkCmdBufBarrier(cb->cmdbuf, DkBarrier_Full, DkInvalidateFlags_Image);
     DkImageView sv, dv;
     DK3D_ImageViewFor(src, info->source.mip_level, info->source.layer_or_depth_plane, &sv);
@@ -2074,13 +2406,12 @@ static void DK3D_Blit(SDL_GPUCommandBuffer *commandBuffer, const SDL_GPUBlitInfo
     }
     dkCmdBufBlitImage(cb->cmdbuf, &sv, &sr, &dv, &dr, flags, 0);
     dkCmdBufBarrier(cb->cmdbuf, DkBarrier_Full, DkInvalidateFlags_Image);
+    DK3D_SpanClose(cb);
 }
 
 // --- Windows and swapchains ------------------------------------------------------------------------------
 
-// The default NWindow is 1280x720 (handheld and docked alike unless resized): swapchain images of that size.
-#define DK3D_SCREEN_WIDTH  1280
-#define DK3D_SCREEN_HEIGHT 720
+// (DK3D_SCREEN_WIDTH, DK3D_SCREEN_HEIGHT: the swapchain images' size, defined at the top)
 
 static DK3D_Window *DK3D_FindWindow(DK3D_Renderer *r, SDL_Window *window)
 {
@@ -2172,6 +2503,7 @@ static void DK3D_ReleaseWindow(SDL_GPURenderer *driverData, SDL_Window *window)
     }
     SDL_LockMutex(r->lock);
     DK3D_WaitIdle(r);
+    r->bb_decided = r->bb_direct = r->bb_stale = false;
     dkSwapchainDestroy(w->swapchain);
     DK3D_PoolFree(&r->image_pool, &w->memory);
     r->window = NULL;
@@ -2219,15 +2551,10 @@ static bool DK3D_AcquireSwapchainTexture(SDL_GPUCommandBuffer *commandBuffer, SD
     if (!w) {
         return SDL_SetError("deko3d: window not claimed");
     }
-    // Makes the queue wait for the image before anything submitted after this (our command list included).
-    SDL_LockMutex(r->lock); // the queue is shared with other threads' submissions
-    const Uint64 a0 = SDL_GetTicksNS();
-    const int slot = dkQueueAcquireImage(r->queue, w->swapchain);
-    const Uint64 acquired = SDL_GetTicksNS() - a0;
-    r->stats_acquire_ns += acquired;
-    r->stats_acquire_max_ns = SDL_max(r->stats_acquire_max_ns, acquired);
-    SDL_UnlockMutex(r->lock);
-    if (slot < 0 || slot >= DK3D_SWAPCHAIN_IMAGES) {
+    int slot;
+    if (r->bb_direct && r->window == w) {
+        slot = r->bb_slot; // (acquired when the frame's first pass began; presented with this command buffer)
+    } else if (!DK3D_AcquireSlot(r, w, &slot)) {
         return SDL_SetError("deko3d: could not acquire a swapchain image");
     }
     cb->present_window = w;
@@ -2306,6 +2633,7 @@ static bool DK3D_Submit(SDL_GPUCommandBuffer *commandBuffer)
                 r->stats_work_max_ns = SDL_max(r->stats_work_max_ns, gap > r->stats_acquire_ns ? gap - r->stats_acquire_ns : 0);
             }
             r->stats_acquire_ns = 0;
+            r->stats_pass_ord = 0;
             r->stats_last_present_ns = now;
             // (DK3D_STATS_FRAMES=<n>: a line every n presents instead of 300, to see a short heavy stretch on its own)
             const char *sf = SDL_getenv("DK3D_STATS_FRAMES");
@@ -2319,6 +2647,58 @@ static bool DK3D_Submit(SDL_GPUCommandBuffer *commandBuffer)
                         100.0 * (double)r->stats_gpu_ns / 1e6 / wall, (double)r->stats_cb_max_ns / 1e6, (unsigned)r->stats_waits,
                         (double)r->stats_wait_ns / 1e6 / frames, (double)r->stats_wait_max_ns / 1e6,
                         (double)r->stats_acquire_max_ns / 1e6, (double)r->stats_work_max_ns / 1e6);
+                for (Uint32 o = 0; o < DK3D_STAT_PASSES; o += 1) {
+                    if (r->pass_n[o]) {
+                        SDL_Log("dk3d pass %u: %ux%u x%u samples: %.2f ms a frame (in %.0f%% of the frames), %.0f draw calls, "
+                                "of it the resolve and what follows the draws %.2f ms",
+                                o, r->pass_w[o], r->pass_h[o], r->pass_s[o], (double)r->pass_ns[o] / 1e6 / frames,
+                                100.0 * (double)r->pass_n[o] / frames, (double)r->pass_draws[o] / (double)r->pass_n[o],
+                                (double)r->pass_res_ns[o] / 1e6 / frames);
+                    }
+                }
+                // The debug groups (by time, the largest first), then the GPU time outside the render passes.
+                {
+                    Uint32 order[DK3D_STAT_GROUPS + 1], n = 0;
+                    for (Uint32 g = 0; g <= DK3D_STAT_GROUPS; g += 1) {
+                        if (r->groups[g].spans) {
+                            order[n++] = g;
+                        }
+                    }
+                    for (Uint32 a = 0; a < n; a += 1) { // (selection sort: at most 65)
+                        Uint32 best = a;
+                        for (Uint32 b = a + 1; b < n; b += 1) {
+                            if (r->groups[order[b]].ns > r->groups[order[best]].ns) {
+                                best = b;
+                            }
+                        }
+                        const Uint32 t = order[a];
+                        order[a] = order[best], order[best] = t;
+                        const typeof(r->groups[0]) *e = &r->groups[order[a]];
+                        SDL_Log("dk3d group %s @%ux%u x%u: %.2f ms a frame, %.1f draw calls a frame, %.1f spans a frame",
+                                e->name, e->w, e->h, e->samples, (double)e->ns / 1e6 / frames, (double)e->draws / frames,
+                                (double)e->spans / frames);
+                    }
+                    if (r->span_dropped) {
+                        SDL_Log("dk3d group: %llu spans dropped in the window (no room for their timestamps)", (unsigned long long)r->span_dropped);
+                    }
+                    Uint64 passes_ns = 0;
+                    for (Uint32 o = 0; o < DK3D_STAT_PASSES; o += 1) {
+                        passes_ns += r->pass_ns[o];
+                    }
+                    const double busy = (double)r->stats_gpu_ns, rest = busy - (double)passes_ns - (double)r->copy_ns - (double)r->blit_ns;
+                    SDL_Log("dk3d outside copy: %.2f ms a frame (%.1f copy passes a frame, %.1f transfer commands a frame)",
+                            (double)r->copy_ns / 1e6 / frames, (double)r->copy_n / frames, (double)r->copy_ops / frames);
+                    SDL_Log("dk3d outside blit: %.2f ms a frame (%.1f a frame)", (double)r->blit_ns / 1e6 / frames, (double)r->blit_n / frames);
+                    SDL_Log("dk3d direct: %u direct, %u classic, %u refills", (unsigned)r->direct_frames, (unsigned)r->classic_frames, (unsigned)r->refills);
+                    r->direct_frames = r->classic_frames = r->refills = 0;
+                    SDL_Log("dk3d outside rest: %.2f ms a frame (GPU busy %.2f - render passes %.2f - copy - blit)", rest / 1e6 / frames,
+                            busy / 1e6 / frames, (double)passes_ns / 1e6 / frames);
+                    SDL_memset(r->groups, 0, sizeof(r->groups));
+                    r->group_count = 0;
+                    r->copy_ns = r->copy_n = r->copy_ops = r->blit_ns = r->blit_n = r->span_dropped = 0;
+                }
+                SDL_memset(r->pass_ns, 0, sizeof(r->pass_ns)), SDL_memset(r->pass_n, 0, sizeof(r->pass_n));
+                SDL_memset(r->pass_draws, 0, sizeof(r->pass_draws)), SDL_memset(r->pass_res_ns, 0, sizeof(r->pass_res_ns));
                 r->stats_presents = 1;
                 r->stats_start_ns = now;
                 r->stats_gpu_ns = r->stats_gap_max_ns = r->stats_wait_ns = r->stats_wait_max_ns = r->stats_cb_max_ns = 0;
@@ -2327,6 +2707,14 @@ static bool DK3D_Submit(SDL_GPUCommandBuffer *commandBuffer)
             }
         }
         dkQueuePresentImage(r->queue, cb->present_window->swapchain, cb->present_slot);
+        // The frame is over: a direct one left the picture in the swapchain image only.
+        if (r->bb_direct) {
+            r->bb_stale = true;
+            r->bb_last_slot = cb->present_slot;
+        } else if (r->bb_decided) {
+            r->bb_stale = false;
+        }
+        r->bb_direct = r->bb_decided = false;
     } else {
         dkQueueFlush(r->queue);
     }
