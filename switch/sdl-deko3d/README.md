@@ -108,8 +108,13 @@ Found on hardware:
 - uam computed GT3 Revisited's colour grade (`gt3_grade` in `model.frag`) wrongly for some inputs (cyan specks);
   GT3 Revisited writes it with integers for uam (`GT3R_UAM`).
 
-Environment variables: `DK3D_STATS=1` logs the frame time and the GPU's busy time every 300 frames (and each
-memory block allocated); `DK3D_VSYNC=0` does not wait for the display.
+Direct presents: SDL's 2D renderer draws into a screen-sized texture that it blits to the swapchain at the
+present. Once the driver has seen that blit, a frame whose first use of the texture clears or discards it draws into
+the swapchain image itself, and the blit is skipped; a frame that needs the earlier content first gets it copied back.
+
+Environment variables: `DK3D_STATS=1` logs the frame time and the GPU's busy time every 300 frames, the time of each
+render pass and each memory block allocated (`DK3D_STATS_FRAMES=<n>`: every n frames); `DK3D_DIRECT=0` keeps the
+present blit; `DK3D_VSYNC=0` does not wait for the display.
 
 Measured (Trial Mountain, 6 cars, the same GT3 Revisited source, MSAA 2x): deko3d 16.67 ms a frame (60 fps),
 3D drawing 4.2-4.7 ms of CPU, GPU busy 8.1-8.8 ms; OpenGL ES (Mesa) 28-28.6 ms a frame (35 fps), 3D drawing
