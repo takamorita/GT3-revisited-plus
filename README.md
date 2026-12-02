@@ -1,3 +1,11 @@
+# GT3 Revisited Plus: Nintendo Switch
+
+This branch is the Nintendo Switch build of a fork of
+[GT3 Revisited](https://github.com/matt-pulsipher/GT3-revisited) v0.9.2: see [docs/SWITCH.md](docs/SWITCH.md).
+Below is GT3 Revisited's README; its downloads are on GT3 Revisited's own Releases page.
+
+---
+
 # GT3 Revisited
 
 An open-source reimplementation of the *Gran Turismo 3 A-Spec* engine for
