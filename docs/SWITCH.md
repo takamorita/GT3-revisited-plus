@@ -45,7 +45,8 @@ browser build and continued there.
 
 ## Speed
 
-On an original-model Switch, Trial Mountain with six cars runs at 60 fps, docked and handheld. At each race's start,
+On an original-model Switch, docked, Trial Mountain with six cars averages 60 fps; some frames take longer. In handheld
+mode the GPU is slower, and the dynamic resolution lowers the 3D picture's resolution when it must. At each race's start,
 where the starting grid draws the most, the GPU clock is raised for 15 seconds when it is lower (in handheld mode:
 to 768 MHz on the charger, 460.8 MHz on battery) and put back afterwards.
 
