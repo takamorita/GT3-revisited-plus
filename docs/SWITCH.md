@@ -40,15 +40,16 @@ and saves before it ends.
 ## Files
 
 Saves, settings and a log (`gt3r.log`, written again at each start) are kept in `sdmc:/switch/gt3r/`. The saves are
-the same files as on the other platforms: `saves/jp/` (a folder per region) can be copied to a computer or into the
-browser build and continued there.
+the same files as on the other platforms (`saves/` for the American release, `saves/jp/` and `saves/eu/` for the
+others) and can be copied to a computer and continued there.
 
 ## Speed
 
 On an original-model Switch, docked, Trial Mountain with six cars averages 60 fps; some frames take longer. In handheld
 mode the GPU is slower, and the dynamic resolution lowers the 3D picture's resolution when it must. At each race's start,
 where the starting grid draws the most, the GPU clock is raised for 15 seconds when it is lower (in handheld mode:
-to 768 MHz on the charger, 460.8 MHz on battery) and put back afterwards.
+to 768 MHz on the charger, 460.8 MHz on battery) and put back afterwards. Pulling the charger out in those seconds
+lowers it to the battery's clock; docking or undocking leaves the clock to the system.
 
 ## Not tested yet
 
@@ -59,6 +60,6 @@ to 768 MHz on the charger, 460.8 MHz on battery) and put back afterwards.
 
 - Building: [switch/sdl-deko3d/README.md](../switch/sdl-deko3d/README.md) (SDL with the deko3d driver, then the
   game).
-- Started with `nxlink -s`, the log comes back to the sender instead of `gt3r.log`.
+- Started with `nxlink -s`, the log also comes back to the sender (`gt3r.log` is written as well).
 - `DK3D_STATS=1` (passed as `nxlink ... -- --env DK3D_STATS=1`) logs the frame time and the GPU's busy time every
   300 frames.

@@ -27,13 +27,17 @@ SDL 3.4.12 (GT3 Revisited's version) with a homebrew Switch backend; GT3 Revisit
 `sdl-switch-touch.patch`: the touch screen as SDL touch events):
 
 ```bash
-git clone --depth 1 https://github.com/neomody77/sdl3-switch.git
+git clone https://github.com/neomody77/sdl3-switch.git
+git -C sdl3-switch checkout 182e511214d7600e4bdab8606d7caf0ef744afd6
 git clone --depth 1 --branch release-3.4.12 https://github.com/libsdl-org/SDL.git SDL-3.4.12
 cd SDL-3.4.12
 git apply -p3 ../sdl3-switch/sdl3-switch.patch
 git apply <GT3 Revisited>/switch/sdl-deko3d/sdl-patches/sdl-switch-audio-queue.patch
 git apply <GT3 Revisited>/switch/sdl-deko3d/sdl-patches/sdl-switch-touch.patch
 ```
+
+The releases are built with devkitA64 r30 (GCC 16.1.0, newlib 4.6.0), libnx 4.12.0, deko3d 0.5.0 with the fix below,
+`switch-mesa` 20.1.0-5, `switch-libdrm_nouveau` 1.0.1-2 and `switch-zlib` 1.3.1-1.
 
 ## Build SDL with the driver
 
