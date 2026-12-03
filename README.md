@@ -1,3 +1,29 @@
+# GT3 Revisited Plus
+
+A fork of [GT3 Revisited](https://github.com/matt-pulsipher/GT3-revisited) with a Nintendo Switch build and a build
+for browsers.
+
+| Play | |
+|---|---|
+| On the Nintendo Switch (homebrew) | `gt3r-switch.zip` from this fork's [Releases](https://github.com/takamorita/GT3-revisited-plus/releases) ([docs/SWITCH.md](https://github.com/takamorita/GT3-revisited-plus/blob/switch/docs/SWITCH.md)) |
+| In a browser (Chrome or Edge on a computer) | <https://takamorita.github.io/GT3-revisited-plus/> ([docs/BROWSER.md](docs/BROWSER.md)) |
+| On Windows, macOS, Linux, Android, iOS, Meta Quest | GT3 Revisited's [Releases](https://github.com/matt-pulsipher/GT3-revisited/releases) |
+
+| Branch | |
+|---|---|
+| `switch` | the Nintendo Switch build, on GT3 Revisited v0.9.3 |
+| `main` | the browser build, on GT3 Revisited v0.9.3 |
+| `pr/*` | one topic each, offered to GT3 Revisited as pull requests |
+| `master` | GT3 Revisited's, unchanged |
+
+The fork is MIT, as GT3 Revisited.
+
+---
+
+*Below is GT3 Revisited's README, unchanged. The packages under "Installing" are on
+[GT3 Revisited's Releases](https://github.com/matt-pulsipher/GT3-revisited/releases) page; this fork's Releases have
+the Switch and browser builds (and older Windows builds).*
+
 # GT3 Revisited
 
 An open-source reimplementation of the *Gran Turismo 3 A-Spec* engine for
