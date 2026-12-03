@@ -9,6 +9,12 @@
 #include <SDL3/SDL.h>
 
 #define XXH_INLINE_ALL
+#ifdef __EMSCRIPTEN__
+// With -msimd128 xxHash takes its NEON path, and Emscripten's arm_neon.h cannot be included where xxhash.h includes it:
+// the scalar path (the same hashes).
+#define XXH_VECTOR 0
+#define XXH_HAS_INCLUDE(x) 0
+#endif
 #include "../../third_party/xxhash/xxhash.h"
 
 #include <algorithm>
