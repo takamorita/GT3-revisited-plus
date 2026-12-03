@@ -37,8 +37,11 @@ static void switch_log(void*, int category, SDL_LogPriority priority, const char
 // The GPU boost at a race's start (on_race_start): the clock to go back to (0: not boosted), and when.
 namespace {
 
-u32 g_restore_hz = 0;
-Uint64 g_until_ns = 0;
+constexpr u32 battery_hz = 460'800'000; // (the most without the charger, below)
+
+u32 g_restore_hz = 0, g_boost_hz = 0;
+AppletOperationMode g_mode = AppletOperationMode_Handheld; // the boost's
+Uint64 g_until_ns = 0, g_charger_ns = 0;                   // the boost's end, and the next look at the charger
 
 // The GPU's clock through clkrst (as sys-clk sets it): read it into `get`, set it to `set` (0: leave it).
 bool gpu_rate(u32* get, u32 set) {
@@ -54,7 +57,16 @@ bool gpu_rate(u32* get, u32 set) {
     return ok;
 }
 
+// Docked or taken out while boosted: the system has set the clocks of the new mode, and the one saved belongs to the
+// old one. Nothing to write back.
+void forget_if_mode_changed() {
+    if (!g_restore_hz || appletGetOperationMode() == g_mode) return;
+    LOG_INFO("GPU boost: docked or undocked, the system's clock stays");
+    g_restore_hz = 0;
+}
+
 void restore() {
+    forget_if_mode_changed();
     if (!g_restore_hz) return;
     gpu_rate(nullptr, g_restore_hz);
     LOG_INFO("GPU boost: back to %.1f MHz", g_restore_hz / 1e6);
@@ -69,6 +81,25 @@ bool charging() {
         psmExit();
     }
     return on;
+}
+
+// Every frame while boosted: its end, a mode change, and (once a second) the charger pulled out above the battery's most.
+void boost_tick() {
+    forget_if_mode_changed();
+    if (!g_restore_hz) return;
+    const Uint64 now = SDL_GetTicksNS();
+    if (now >= g_until_ns) {
+        restore();
+    } else if (g_boost_hz > battery_hz && now >= g_charger_ns) {
+        g_charger_ns = now + 1'000'000'000;
+        if (charging()) return;
+        if (g_restore_hz >= battery_hz) {
+            restore();
+        } else if (gpu_rate(nullptr, battery_hz)) {
+            g_boost_hz = battery_hz;
+            LOG_INFO("GPU boost: charger gone, down to %.1f MHz", battery_hz / 1e6);
+        }
+    }
 }
 
 } // namespace
@@ -132,7 +163,7 @@ double gpu_wait_ms(double present_ms, double, double) {
         LOG_INFO("Network: %s%s", g_sockets ? "up" : "not available", g_nxlink_fd >= 0 ? " (log over nxlink)" : "");
         if (g_lock_failed) LOG_WARN("appletLockExit failed: closing from HOME ends the game without saving");
     }
-    if (g_restore_hz && SDL_GetTicksNS() >= g_until_ns) restore(); // (every frame: the race start's boost is over)
+    if (g_restore_hz) boost_tick(); // (the race start's boost)
     // deko3d (switch/sdl-deko3d): a GPU that cannot keep up makes the driver's submissions wait (its limit
     // of command buffers in flight), not the present: count those waits too, or the scale never went down
     // (a race start at 47-54 fps with the GPU at 94-100% stayed at 100%). Taken every frame: the waits while the
@@ -152,12 +183,12 @@ void on_race_start() {
         LOG_INFO("Memory: %.1f of %.1f MiB used", double(used) / 1048576.0, double(total) / 1048576.0);
     if (!hosversionAtLeast(8, 0, 0)) return;
     constexpr double seconds = 15.0;
-    double mhz = 768.0;
+    u32 want = 768'000'000;
     if (!charging()) {
         LOG_INFO("GPU boost: on battery, 460.8 MHz at most");
-        mhz = 460.8;
+        want = battery_hz;
     }
-    const u32 want = u32(mhz * 1e6);
+    forget_if_mode_changed();
     if (!g_restore_hz) {
         u32 now = 0;
         if (!gpu_rate(&now, 0)) {
@@ -166,13 +197,21 @@ void on_race_start() {
         }
         if (now >= want) return; // (docked, or already as fast)
         if (!gpu_rate(nullptr, want)) {
-            LOG_WARN("GPU boost: clkrst refused %.1f MHz", mhz);
+            LOG_WARN("GPU boost: clkrst refused %.1f MHz", want / 1e6);
             return;
         }
         g_restore_hz = now;
+        g_mode = appletGetOperationMode();
+    } else if (want <= g_restore_hz) { // a race again while boosted, now on battery: nothing left to raise
+        restore();
+        return;
+    } else if (want != g_boost_hz && !gpu_rate(nullptr, want)) { // (up or down: the charger came or went)
+        LOG_WARN("GPU boost: clkrst refused %.1f MHz", want / 1e6);
+        return;
     }
+    g_boost_hz = want;
     g_until_ns = SDL_GetTicksNS() + Uint64(seconds * 1e9);
-    LOG_INFO("GPU boost: %.1f -> %.1f MHz for %.0f s", g_restore_hz / 1e6, mhz, seconds);
+    LOG_INFO("GPU boost: %.1f -> %.1f MHz for %.0f s", g_restore_hz / 1e6, want / 1e6, seconds);
 }
 
 } // namespace gt3r::platform
