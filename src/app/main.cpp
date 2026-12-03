@@ -5,13 +5,13 @@
 #include "app/app.h"
 #include "app/gles_probe.h"
 #include "app/launch_help.h"
+#include "base/log.h"
 #include "base/log_file.h"
 
 #include <SDL3/SDL_main.h>
 
 #include "platform/hooks.h"
 
-#include <cstdio>
 #include <exception>
 
 using gt3r::App;
@@ -22,7 +22,7 @@ template <class F> static SDL_AppResult logged(const char* what, F&& f) {
     try {
         return f();
     } catch (const std::exception& e) {
-        std::printf("App::%s threw: %s\n", what, e.what());
+        LOG_ERROR("App::%s threw: %s", what, e.what());
         return SDL_APP_FAILURE;
     }
 #else
