@@ -17,6 +17,10 @@
 #include "vfs/vfs.h"
 
 #define XXH_INLINE_ALL
+#ifdef __EMSCRIPTEN__ // (as src/formats/pcsx2_textures.cpp)
+#define XXH_VECTOR 0
+#define XXH_HAS_INCLUDE(x) 0
+#endif
 #include "../third_party/xxhash/xxhash.h"
 
 #include <cinttypes>
