@@ -11,8 +11,8 @@ for browsers.
 
 | Branch | |
 |---|---|
-| `switch` | the Nintendo Switch build, on GT3 Revisited v0.9.3 |
-| `main` | the browser build, on GT3 Revisited v0.9.3 |
+| `switch` | the Nintendo Switch build, on GT3 Revisited's master after v0.9.3 (cd2a816) |
+| `main` | the browser build, on GT3 Revisited's master after v0.9.3 (cd2a816) |
 | `pr/*` | one topic each, offered to GT3 Revisited as pull requests |
 | `master` | GT3 Revisited's, unchanged |
 
