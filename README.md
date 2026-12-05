@@ -1,7 +1,7 @@
 # GT3 Revisited Plus: Nintendo Switch
 
 This branch is the Nintendo Switch build of a fork of
-[GT3 Revisited](https://github.com/matt-pulsipher/GT3-revisited) v0.9.3: see [docs/SWITCH.md](docs/SWITCH.md).
+[GT3 Revisited](https://github.com/matt-pulsipher/GT3-revisited)'s master after v0.9.3 (cd2a816): see [docs/SWITCH.md](docs/SWITCH.md).
 Below is GT3 Revisited's README; its downloads are on GT3 Revisited's own Releases page.
 
 ---
